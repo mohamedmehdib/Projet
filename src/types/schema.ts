@@ -55,6 +55,8 @@ export interface User extends Utilisateur {
   grade?: string;
   specialite?: string;
   bureau?: string;
+  etablissementId?: number;
+  etablissementNom?: string;
 }
 
 // ==========================================

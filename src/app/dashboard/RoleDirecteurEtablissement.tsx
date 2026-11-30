@@ -182,17 +182,20 @@ export default function RoleDirecteurEtablissement({
   async function loadData() {
     try {
       setLoadingData(true);
+      const userEtabId = currentUser.etablissementId || 1;
       const [profiles, deps, classes, salles, seances, dbGroupes, dbInscriptions] = await Promise.all([
         SupabaseService.getProfiles().catch(() => []),
-        SupabaseService.getDepartements().catch(() => []),
-        SupabaseService.getClasses().catch(() => []),
-        SupabaseService.getSalles().catch(() => []),
+        SupabaseService.getDepartements(userEtabId).catch(() => []),
+        SupabaseService.getClasses(userEtabId).catch(() => []),
+        SupabaseService.getSalles(userEtabId).catch(() => []),
         fetchLiveTimetable(12),
-        SupabaseService.getGroupesTP().catch(() => []),
-        SupabaseService.getInscriptionsCampagnes().catch(() => []),
+        SupabaseService.getGroupesTP(userEtabId).catch(() => []),
+        SupabaseService.getInscriptionsCampagnes(userEtabId).catch(() => []),
       ]);
-      // Find teachers and any current department directors
-      const profilesList = profiles || [];
+      // Filter profiles strictly belonging to this établissement (or SuperAdmin)
+      const profilesList = (profiles || []).filter(
+        (p: any) => p.etablissement_id === userEtabId || p.role === "SuperAdmin"
+      );
       const currentDirDepts = profilesList.filter((p: any) => p.role === "DirecteurDepartement");
       
       setUsersList(
@@ -229,7 +232,8 @@ export default function RoleDirecteurEtablissement({
           nom: c.nom,
           niveau: c.niveau,
           effectif: c.effectif,
-          departement: c.departements?.nom || "TI",
+          departement_id: c.departement_id || c.departements?.id || null,
+          departement: c.departements?.nom || (c.departement_id ? deps?.find((d: any) => d.id === c.departement_id)?.nom : "") || "Non assigné",
         }))
       );
       setSallesList(
@@ -348,6 +352,7 @@ export default function RoleDirecteurEtablissement({
           ? studentMatricule
           : `enseignant${randomThreeDigits}`;
 
+      const userEtabId = currentUser.etablissementId || 1;
       const created = await SupabaseService.createUser({
         nom: newUserNom.trim(),
         prenom: newUserPrenom.trim(),
@@ -358,6 +363,7 @@ export default function RoleDirecteurEtablissement({
         grade: roleToAdd === "Enseignant" ? newUserGrade : undefined,
         specialite: roleToAdd === "Enseignant" ? newUserSpecialite : undefined,
         bureau: roleToAdd === "Enseignant" ? newUserBureau : undefined,
+        etablissement_id: userEtabId,
       });
 
       const newEntry = {
@@ -452,9 +458,11 @@ export default function RoleDirecteurEtablissement({
     try {
       setActionLoading(true);
       setFormError(null);
+      const userEtabId = currentUser.etablissementId || 1;
       const created = await SupabaseService.createDepartement({
         nom: deptNom.trim(),
         code: cleanCode,
+        etablissement_id: userEtabId,
       });
 
       let assignedResponsable = "Directeur de Département";
@@ -510,13 +518,66 @@ export default function RoleDirecteurEtablissement({
 
   const handleDeleteDepartement = async (id: number) => {
     try {
+      const deptToDelete = departementsList.find((d) => d.id === id);
+      const oldDeptNom = deptToDelete ? deptToDelete.nom.trim().toLowerCase() : "";
+
       setDeletingId(id);
-      await SupabaseService.deleteDepartement(id).catch(() => {});
+      await SupabaseService.deleteDepartement(id).catch((err) => {
+        console.error("Error deleting department in DB:", err);
+      });
+
+      // 1. Remove department from list
       setDepartementsList((prev) => prev.filter((d) => d.id !== id));
-      setFormSuccess("Département supprimé.");
+
+      // 2. Cascade delete on classes: update classes that were assigned to this department
+      setClassesList((prev) =>
+        prev.map((c) =>
+          c.departement_id === id || (oldDeptNom && c.departement?.trim().toLowerCase() === oldDeptNom)
+            ? { ...c, departement_id: null, departement: "Non assigné" }
+            : c
+        )
+      );
+
+      // 3. Cascade delete on teachers & dept directors: reset their departement / specialite if it matched
+      if (oldDeptNom) {
+        const teachersToUnlink = usersList.filter(
+          (u) =>
+            (u.role === "Enseignant" || u.role === "DirecteurDepartement") &&
+            u.specialite &&
+            u.specialite.trim().toLowerCase() === oldDeptNom
+        );
+
+        for (const teacher of teachersToUnlink) {
+          await SupabaseService.updateProfile(teacher.id, {
+            specialite: "Non assigné",
+            ...(teacher.role === "DirecteurDepartement" ? { role: "Enseignant" } : {}),
+          }).catch((err) => console.warn("Failed to unlink teacher from deleted dept:", err));
+        }
+
+        setUsersList((prev) =>
+          prev.map((u) => {
+            if (
+              (u.role === "Enseignant" || u.role === "DirecteurDepartement") &&
+              u.specialite &&
+              u.specialite.trim().toLowerCase() === oldDeptNom
+            ) {
+              return {
+                ...u,
+                specialite: "Non assigné",
+                role: u.role === "DirecteurDepartement" ? "Enseignant" : u.role,
+              };
+            }
+            return u;
+          })
+        );
+      }
+
+      setFormSuccess("Département supprimé et liens avec classes/enseignants mis à jour.");
       setTimeout(() => setFormSuccess(null), 3000);
     } catch (err: any) {
       console.error("Error deleting department:", err);
+      setFormError(err?.message || "Erreur lors de la suppression du département.");
+      setTimeout(() => setFormError(null), 5000);
     } finally {
       setDeletingId(null);
     }
@@ -562,44 +623,88 @@ export default function RoleDirecteurEtablissement({
       setFormError(null);
 
       // 1. Update department name & code
+      const userEtabId = currentUser.etablissementId || 1;
+      const oldNom = editingDept.nom ? editingDept.nom.trim() : "";
+      const newNom = editDeptNom.trim();
+
       await SupabaseService.updateDepartement(editingDept.id, {
-        nom: editDeptNom.trim(),
+        nom: newNom,
         code: cleanCode,
+        etablissement_id: userEtabId,
       });
 
-      // 2. If an enseignant was selected to become Directeur de Département:
+      // 2. Cascade rename on classes in state (in DB, classes link via departement_id, so they stay linked to editingDept.id)
+      setClassesList((prev) =>
+        prev.map((c) =>
+          c.departement_id === editingDept.id || (oldNom && c.departement?.trim().toLowerCase() === oldNom.toLowerCase())
+            ? { ...c, departement_id: editingDept.id, departement: newNom }
+            : c
+        )
+      );
+
+      // 3. Cascade rename on Enseignants & Directeurs de Département assigned to this department
+      if (oldNom && oldNom.toLowerCase() !== newNom.toLowerCase()) {
+        const teachersToUpdate = usersList.filter(
+          (u) =>
+            (u.role === "Enseignant" || u.role === "DirecteurDepartement") &&
+            u.specialite &&
+            u.specialite.trim().toLowerCase() === oldNom.toLowerCase()
+        );
+
+        for (const teacher of teachersToUpdate) {
+          await SupabaseService.updateProfile(teacher.id, {
+            specialite: newNom,
+          }).catch((err) => console.warn("Failed to cascade department name to teacher profile:", err));
+        }
+
+        setUsersList((prev) =>
+          prev.map((u) => {
+            if (
+              (u.role === "Enseignant" || u.role === "DirecteurDepartement") &&
+              u.specialite &&
+              u.specialite.trim().toLowerCase() === oldNom.toLowerCase()
+            ) {
+              return { ...u, specialite: newNom };
+            }
+            return u;
+          })
+        );
+      }
+
+      // 4. If an enseignant was selected to become Directeur de Département:
       let newResponsableName = editingDept.responsable;
       let newResponsableId = editingDept.responsableId;
 
       if (selectedEnseignantIdForDept) {
         const selectedTeacher = usersList.find((u) => u.id === selectedEnseignantIdForDept);
         if (selectedTeacher) {
-          // Promote this teacher's profile role to 'DirecteurDepartement' in Supabase
+          // Promote this teacher's profile role to 'DirecteurDepartement' in Supabase & set their department to newNom
           await SupabaseService.updateProfile(selectedEnseignantIdForDept, {
             role: "DirecteurDepartement",
+            specialite: newNom,
           }).catch((err) => console.warn("Notice: profile update fallback", err));
 
           newResponsableName = `${selectedTeacher.prenom} ${selectedTeacher.nom}`;
           newResponsableId = selectedTeacher.id;
 
-          // Update local users list so the teacher appears as DirecteurDepartement
+          // Update local users list so the teacher appears as DirecteurDepartement with updated department
           setUsersList((prev) =>
             prev.map((u) =>
               u.id === selectedEnseignantIdForDept
-                ? { ...u, role: "DirecteurDepartement" }
+                ? { ...u, role: "DirecteurDepartement", specialite: newNom }
                 : u
             )
           );
         }
       }
 
-      // 3. Update local departementsList
+      // 5. Update local departementsList
       setDepartementsList((prev) =>
         prev.map((d) =>
           d.id === editingDept.id
             ? {
                 ...d,
-                nom: editDeptNom.trim(),
+                nom: newNom,
                 code: cleanCode,
                 responsable: newResponsableName,
                 responsableId: newResponsableId,
@@ -695,7 +800,9 @@ export default function RoleDirecteurEtablissement({
     setEditClasseNom(classe.nom);
     setEditClasseNiveau(classe.niveau);
     setEditClasseEffectif(String(classe.effectif));
-    const dept = departementsList.find((d) => d.nom === classe.departement);
+    const dept = classe.departement_id
+      ? departementsList.find((d) => d.id === classe.departement_id)
+      : departementsList.find((d) => d.nom.trim().toLowerCase() === classe.departement?.trim().toLowerCase());
     setEditClasseDeptId(dept ? String(dept.id) : "");
   };
 
@@ -716,15 +823,22 @@ export default function RoleDirecteurEtablissement({
     try {
       setActionLoading(true);
       setFormError(null);
-      const eff = parseInt(editClasseEffectif, 10) || 30;
+      const eff = parseInt(editClasseEffectif, 10);
+      if (isNaN(eff) || eff <= 0) {
+        setFormError("L'effectif de la classe doit être un nombre strictement positif (au moins 1).");
+        setTimeout(() => setFormError(null), 5000);
+        return;
+      }
       const deptIdNum = editClasseDeptId ? parseInt(editClasseDeptId, 10) : undefined;
       const matchedDept = departementsList.find((d) => d.id === deptIdNum);
+      const userEtabId = currentUser.etablissementId || 1;
 
       await SupabaseService.updateClasse(editingClasse.id, {
         nom: editClasseNom.trim(),
         niveau: editClasseNiveau.trim(),
         effectif: eff,
         departement_id: deptIdNum,
+        etablissement_id: userEtabId,
       });
 
       setClassesList((prev) =>
@@ -735,7 +849,8 @@ export default function RoleDirecteurEtablissement({
                 nom: editClasseNom.trim(),
                 niveau: editClasseNiveau.trim(),
                 effectif: eff,
-                departement: matchedDept ? matchedDept.nom : c.departement,
+                departement_id: deptIdNum || null,
+                departement: matchedDept ? matchedDept.nom : "Non assigné",
               }
             : c
         )
@@ -779,12 +894,19 @@ export default function RoleDirecteurEtablissement({
     try {
       setActionLoading(true);
       setFormError(null);
-      const cap = parseInt(editSalleCapacite, 10) || 30;
+      const cap = parseInt(editSalleCapacite, 10);
+      if (isNaN(cap) || cap <= 0) {
+        setFormError("La capacité de la salle doit être un nombre strictement positif (au moins 1).");
+        setTimeout(() => setFormError(null), 5000);
+        return;
+      }
+      const userEtabId = currentUser.etablissementId || 1;
 
       await SupabaseService.updateSalle(editingSalle.id, {
         numero: editSalleNumero.trim().toUpperCase(),
         capacite: cap,
         type: editSalleType,
+        etablissement_id: userEtabId,
       });
 
       setSallesList((prev) =>
@@ -829,13 +951,20 @@ export default function RoleDirecteurEtablissement({
     try {
       setActionLoading(true);
       setFormError(null);
-      const eff = parseInt(classeEffectif, 10) || 30;
+      const eff = parseInt(classeEffectif, 10);
+      if (isNaN(eff) || eff <= 0) {
+        setFormError("L'effectif de la classe doit être un nombre strictement positif (au moins 1).");
+        setTimeout(() => setFormError(null), 5000);
+        return;
+      }
       const deptIdNum = classeDeptId ? parseInt(classeDeptId, 10) : undefined;
+      const userEtabId = currentUser.etablissementId || 1;
       const created = await SupabaseService.createClasse({
         nom: classeNom.trim(),
         niveau: classeNiveau.trim(),
         effectif: eff,
         departement_id: deptIdNum,
+        etablissement_id: userEtabId,
       });
 
       const matchedDept = departementsList.find((d) => d.id === deptIdNum);
@@ -847,7 +976,8 @@ export default function RoleDirecteurEtablissement({
           nom: classeNom.trim(),
           niveau: classeNiveau.trim(),
           effectif: eff,
-          departement: matchedDept ? matchedDept.nom : "TI",
+          departement_id: deptIdNum || null,
+          departement: matchedDept ? matchedDept.nom : "Non assigné",
         },
       ]);
       setClasseNom("");
@@ -895,10 +1025,17 @@ export default function RoleDirecteurEtablissement({
       setActionLoading(true);
       setFormError(null);
       const cap = parseInt(salleCapacite, 10);
+      if (isNaN(cap) || cap <= 0) {
+        setFormError("La capacité de la salle doit être un nombre strictement positif (au moins 1).");
+        setTimeout(() => setFormError(null), 5000);
+        return;
+      }
+      const userEtabId = currentUser.etablissementId || 1;
       const created = await SupabaseService.createSalle({
         numero: salleNumero.trim().toUpperCase(),
         capacite: cap,
         type: salleType,
+        etablissement_id: userEtabId,
       });
 
       setSallesList((prev) => [
@@ -992,11 +1129,13 @@ export default function RoleDirecteurEtablissement({
     try {
       setActionLoading(true);
       const matchedClasseObj = classesList.find((c) => c.nom === groupeClasse);
+      const userEtabId = currentUser.etablissementId || 1;
       const created = await SupabaseService.createGroupeTP({
         nom: groupeNom.trim(),
         capacite: requestedCap,
         classe_nom: groupeClasse,
         classe_id: matchedClasseObj ? matchedClasseObj.id : undefined,
+        etablissement_id: userEtabId,
       }).catch(() => ({ id: Date.now(), nom: groupeNom.trim(), capacite: requestedCap, classe_nom: groupeClasse }));
 
       setGroupesList((prev) => [
@@ -1071,11 +1210,13 @@ export default function RoleDirecteurEtablissement({
       setActionLoading(true);
       setFormError(null);
       const matchedClasseObj = classesList.find((c) => c.nom === editGroupeClasse);
+      const userEtabId = currentUser.etablissementId || 1;
       const updates = {
         nom: editGroupeNom.trim(),
         capacite: requestedCap,
         classe_nom: editGroupeClasse,
         classe_id: matchedClasseObj ? matchedClasseObj.id : undefined,
+        etablissement_id: userEtabId,
       };
 
       await SupabaseService.updateGroupeTP(editingGroupe.id, updates).catch((err) =>
@@ -1130,12 +1271,14 @@ export default function RoleDirecteurEtablissement({
 
     try {
       setActionLoading(true);
+      const userEtabId = currentUser.etablissementId || 1;
       const created = await SupabaseService.createInscriptionCampagne({
         annee: anneeInsc.trim(),
         date_debut: dateDebutInsc,
         date_fin: dateFinInsc,
         statut: "Ouverte",
         inscrits: 0,
+        etablissement_id: userEtabId,
       }).catch(() => ({ id: Date.now(), annee: anneeInsc.trim(), date_debut: dateDebutInsc, date_fin: dateFinInsc, statut: "Ouverte", inscrits: 0 }));
 
       setInscriptionsList((prev) => [
@@ -1912,7 +2055,7 @@ export default function RoleDirecteurEtablissement({
                   </div>
                   <div>
                     <label className="block text-[11px] font-semibold text-secondary/70 mb-1">Effectif</label>
-                    <input type="number" required value={editClasseEffectif} onChange={(e) => setEditClasseEffectif(e.target.value)} className="w-full h-9 px-3 rounded-xl border border-secondary/20 bg-primary text-xs text-secondary font-medium focus:outline-hidden focus:border-indigo-500" />
+                    <input type="number" min="1" step="1" required value={editClasseEffectif} onChange={(e) => setEditClasseEffectif(e.target.value)} className="w-full h-9 px-3 rounded-xl border border-secondary/20 bg-primary text-xs text-secondary font-medium focus:outline-hidden focus:border-indigo-500" />
                   </div>
                   <div>
                     <label className="block text-[11px] font-semibold text-secondary/70 mb-1">Département</label>
@@ -1951,7 +2094,7 @@ export default function RoleDirecteurEtablissement({
                   </div>
                   <div>
                     <label className="block text-[11px] font-semibold text-secondary/70 mb-1">Effectif</label>
-                    <input type="number" required value={classeEffectif} onChange={(e) => setClasseEffectif(e.target.value)} className="w-full h-9 px-3 rounded-xl border border-secondary/20 bg-primary text-xs text-secondary font-medium focus:outline-hidden focus:border-accent" />
+                    <input type="number" min="1" step="1" required value={classeEffectif} onChange={(e) => setClasseEffectif(e.target.value)} className="w-full h-9 px-3 rounded-xl border border-secondary/20 bg-primary text-xs text-secondary font-medium focus:outline-hidden focus:border-accent" />
                   </div>
                   <div>
                     <label className="block text-[11px] font-semibold text-secondary/70 mb-1">Département</label>
@@ -2131,7 +2274,7 @@ export default function RoleDirecteurEtablissement({
                     </div>
                     <div>
                       <label className="block text-xs font-semibold text-secondary/70 mb-1">Capacité</label>
-                      <input type="number" required value={editSalleCapacite} onChange={(e) => setEditSalleCapacite(e.target.value)} className="w-full h-9 px-3 rounded-xl border border-secondary/20 bg-secondary/5 text-xs text-secondary font-medium focus:outline-hidden focus:border-indigo-500" />
+                      <input type="number" min="1" step="1" required value={editSalleCapacite} onChange={(e) => setEditSalleCapacite(e.target.value)} className="w-full h-9 px-3 rounded-xl border border-secondary/20 bg-secondary/5 text-xs text-secondary font-medium focus:outline-hidden focus:border-indigo-500" />
                     </div>
                     <div>
                       <label className="block text-xs font-semibold text-secondary/70 mb-1">Type de Salle</label>
@@ -2165,7 +2308,7 @@ export default function RoleDirecteurEtablissement({
                     </div>
                     <div>
                       <label className="block text-xs font-semibold text-secondary/70 mb-1">Capacité</label>
-                      <input type="number" required placeholder="ex: 30" value={salleCapacite} onChange={(e) => setSalleCapacite(e.target.value)} className="w-full h-9 px-3 rounded-xl border border-secondary/20 bg-secondary/5 text-xs text-secondary font-medium focus:outline-hidden focus:border-accent" />
+                      <input type="number" min="1" step="1" required placeholder="ex: 30" value={salleCapacite} onChange={(e) => setSalleCapacite(e.target.value)} className="w-full h-9 px-3 rounded-xl border border-secondary/20 bg-secondary/5 text-xs text-secondary font-medium focus:outline-hidden focus:border-accent" />
                     </div>
                     <div>
                       <label className="block text-xs font-semibold text-secondary/70 mb-1">Type de Salle</label>
@@ -2285,6 +2428,8 @@ export default function RoleDirecteurEtablissement({
                       <label className="block text-xs font-semibold text-secondary/70 mb-1">Capacité maximale</label>
                       <input
                         type="number"
+                        min="1"
+                        step="1"
                         required
                         value={editGroupeCapacite}
                         onChange={(e) => setEditGroupeCapacite(e.target.value)}
@@ -2343,7 +2488,7 @@ export default function RoleDirecteurEtablissement({
                     </div>
                     <div>
                       <label className="block text-xs font-semibold text-secondary/70 mb-1">Capacité maximale</label>
-                      <input type="number" required placeholder="ex: 15" value={groupeCapacite} onChange={(e) => setGroupeCapacite(e.target.value)} className="w-full h-9 px-3 rounded-xl border border-secondary/20 bg-secondary/5 text-xs text-secondary font-medium focus:outline-hidden focus:border-accent" />
+                      <input type="number" min="1" step="1" required placeholder="ex: 15" value={groupeCapacite} onChange={(e) => setGroupeCapacite(e.target.value)} className="w-full h-9 px-3 rounded-xl border border-secondary/20 bg-secondary/5 text-xs text-secondary font-medium focus:outline-hidden focus:border-accent" />
                     </div>
                     <div className="pt-2">
                       <button type="submit" disabled={actionLoading} className="w-full h-10 rounded-xl bg-accent text-white text-xs font-bold hover:opacity-95 transition-all flex items-center justify-center gap-2 disabled:opacity-50">

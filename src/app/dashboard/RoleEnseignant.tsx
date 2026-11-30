@@ -64,10 +64,11 @@ export default function RoleEnseignant({
     async function loadData() {
       try {
         setLoadingData(true);
+        const userEtabId = currentUser.etablissementId || 1;
         const [sessions, absencesDb, classesDb, profilesDb] = await Promise.all([
           fetchLiveTimetable(12),
           SupabaseService.getAbsences().catch(() => []),
-          SupabaseService.getClasses().catch(() => []),
+          SupabaseService.getClasses(userEtabId).catch(() => []),
           SupabaseService.getProfiles().catch(() => []),
         ]);
         setTimetableData(sessions);
@@ -78,7 +79,7 @@ export default function RoleEnseignant({
           setSelectedClasse(fetchedClasses[0].nom);
         }
 
-        const etudiants = (profilesDb || []).filter((p: any) => p.role === "Etudiant");
+        const etudiants = (profilesDb || []).filter((p: any) => p.role === "Etudiant" && (p.etablissement_id === userEtabId || !userEtabId));
         setStudentsList(etudiants);
 
         if (absencesDb && absencesDb.length > 0) {

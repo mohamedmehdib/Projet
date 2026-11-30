@@ -60,10 +60,11 @@ export default function RoleDirecteurDepartement({
     async function loadData() {
       try {
         setLoadingData(true);
+        const userEtabId = currentUser.etablissementId || 1;
         const [sessions, profiles, classes, dbOffres] = await Promise.all([
           fetchLiveTimetable(12),
           SupabaseService.getProfiles().catch(() => []),
-          SupabaseService.getClasses().catch(() => []),
+          SupabaseService.getClasses(userEtabId).catch(() => []),
           SupabaseService.getOffresEnseignement().catch(() => []),
         ]);
         setTimetableData(sessions);
@@ -80,7 +81,7 @@ export default function RoleDirecteurDepartement({
           );
         }
         if (profiles) {
-          const etudiants = profiles.filter((p: any) => p.role === "Etudiant");
+          const etudiants = profiles.filter((p: any) => p.role === "Etudiant" && (p.etablissement_id === userEtabId || !userEtabId));
           setInscritsList(
             etudiants.map((e: any, index: number) => ({
               id: e.id || index + 1,

@@ -168,8 +168,8 @@ function DashboardContent() {
                 <span className="text-base font-extrabold tracking-tight text-secondary leading-none">
                   Uni<span className="text-accent">Plan</span>
                 </span>
-                <span className="text-[9px] font-bold tracking-widest text-secondary/50 uppercase leading-tight mt-0.5">
-                  ISET Sousse
+                <span className="text-[9px] font-bold tracking-widest text-secondary/50 uppercase leading-tight mt-0.5 truncate max-w-[130px]">
+                  {currentUser.etablissementNom || "ISET Sousse"}
                 </span>
               </div>
             </Link>

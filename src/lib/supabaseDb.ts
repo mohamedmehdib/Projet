@@ -1,12 +1,67 @@
 import { createClient } from "@/lib/supabase/client";
 
+// Helpers for multi-tenant tagging in text columns
+export function extractEtablissementTag(str?: string | null): number | null {
+  if (!str) return null;
+  const match = str.match(/\[etab:(\d+)\]/);
+  return match ? parseInt(match[1], 10) : null;
+}
+
+export function cleanEtablissementTag(str?: string | null): string {
+  if (!str) return "";
+  return str.replace(/\s*\[etab:\d+\]/, "").trim();
+}
+
+export function attachEtablissementTag(str: string | undefined | null, etabId?: number | null): string {
+  const base = cleanEtablissementTag(str);
+  if (!etabId) return base;
+  return base ? `${base} [etab:${etabId}]` : `[etab:${etabId}]`;
+}
+
 export const SupabaseService = {
+  // ===================== INSTITUTS / ÉTABLISSEMENTS =====================
+  async getInstituts() {
+    const supabase = createClient();
+    const { data, error } = await supabase.from("instituts").select("*").order("id");
+    if (error) {
+      console.warn("Notice: Table 'instituts' inaccessible:", error.message);
+      return [];
+    }
+    return data || [];
+  },
+
+  async getInstitutByDirecteur(directeurId: string) {
+    const supabase = createClient();
+    const { data, error } = await supabase
+      .from("instituts")
+      .select("*")
+      .eq("directeur_id", directeurId)
+      .limit(1);
+    if (error || !data || data.length === 0) return null;
+    return data[0];
+  },
+
+  async getInstitutById(id: number) {
+    const supabase = createClient();
+    const { data, error } = await supabase
+      .from("instituts")
+      .select("*")
+      .eq("id", id)
+      .limit(1);
+    if (error || !data || data.length === 0) return null;
+    return data[0];
+  },
+
   // ===================== PROFILES =====================
   async getProfiles() {
     const supabase = createClient();
     const { data, error } = await supabase.from("profiles").select("*");
     if (error) throw error;
-    return data;
+    return (data || []).map((p: any) => ({
+      ...p,
+      etablissement_id: extractEtablissementTag(p.specialite) || 1,
+      specialite: cleanEtablissementTag(p.specialite),
+    }));
   },
 
   async createUser(item: {
@@ -19,9 +74,11 @@ export const SupabaseService = {
     grade?: string;
     specialite?: string;
     bureau?: string;
+    etablissement_id?: number | null;
   }) {
     const supabase = createClient();
     const cleanEmail = item.email.trim().toLowerCase();
+    const taggedSpecialite = attachEtablissementTag(item.specialite, item.etablissement_id);
 
     // 1. PRIMARY: Standard Supabase Auth signUp creates fully valid auth.users + auth.identities
     try {
@@ -35,7 +92,7 @@ export const SupabaseService = {
             role: item.role,
             matricule: item.matricule || null,
             grade: item.grade || null,
-            specialite: item.specialite || null,
+            specialite: taggedSpecialite || null,
             bureau: item.bureau || null,
           },
         },
@@ -70,7 +127,7 @@ export const SupabaseService = {
         p_role: item.role,
         p_matricule: item.matricule || null,
         p_grade: item.grade || null,
-        p_specialite: item.specialite || null,
+        p_specialite: taggedSpecialite || null,
         p_bureau: item.bureau || null,
       });
 
@@ -100,7 +157,7 @@ export const SupabaseService = {
           role: item.role,
           matricule: item.matricule || null,
           grade: item.grade || null,
-          specialite: item.specialite || null,
+          specialite: taggedSpecialite || null,
           bureau: item.bureau || null,
         },
       ])
@@ -125,9 +182,33 @@ export const SupabaseService = {
 
   async updateProfile(id: string, updates: any) {
     const supabase = createClient();
+    const payload = { ...updates };
+
+    // If updating specialite, preserve the existing [etab:X] tag unless explicit
+    if (payload.specialite !== undefined) {
+      const explicitEtab = extractEtablissementTag(payload.specialite) || updates.etablissement_id;
+      if (!explicitEtab) {
+        // Fetch current profile specialite to retain its etablissement tag
+        const { data: currentProfile } = await supabase
+          .from("profiles")
+          .select("specialite")
+          .eq("id", id)
+          .maybeSingle();
+        const currentEtab = currentProfile?.specialite
+          ? extractEtablissementTag(currentProfile.specialite)
+          : null;
+        if (currentEtab) {
+          payload.specialite = attachEtablissementTag(payload.specialite, currentEtab);
+        }
+      } else {
+        payload.specialite = attachEtablissementTag(payload.specialite, explicitEtab);
+      }
+    }
+    delete payload.etablissement_id;
+
     const { data, error } = await supabase
       .from("profiles")
-      .update(updates)
+      .update(payload)
       .eq("id", id)
       .select();
 
@@ -135,70 +216,149 @@ export const SupabaseService = {
     if (!data || data.length === 0) {
       throw new Error("Mise à jour impossible : permissions insuffisantes (RLS) ou profil introuvable.");
     }
-    return data[0];
+    return {
+      ...data[0],
+      etablissement_id: extractEtablissementTag(data[0].specialite) || 1,
+      specialite: cleanEtablissementTag(data[0].specialite),
+    };
   },
 
   // ===================== DÉPARTEMENTS =====================
-  async getDepartements() {
+  async getDepartements(etablissementId?: number | null) {
     const supabase = createClient();
     const { data, error } = await supabase.from("departements").select("*").order("nom");
     if (error) throw error;
-    return data;
+    const all = (data || []).map((d: any) => ({
+      ...d,
+      etablissement_id: extractEtablissementTag(d.code) || 1,
+      code: cleanEtablissementTag(d.code),
+    }));
+    if (etablissementId) {
+      return all.filter((d: any) => d.etablissement_id === etablissementId);
+    }
+    return all;
   },
 
-  async createDepartement(item: { nom: string; code: string }) {
+  async createDepartement(item: { nom: string; code: string; etablissement_id?: number | null }) {
     const supabase = createClient();
-    const { data, error } = await supabase.from("departements").insert([item]).select().single();
+    const payload = {
+      nom: item.nom,
+      code: attachEtablissementTag(item.code, item.etablissement_id),
+    };
+    const { data, error } = await supabase.from("departements").insert([payload]).select().single();
     if (error) throw error;
-    return data;
+    return {
+      ...data,
+      etablissement_id: item.etablissement_id || 1,
+      code: cleanEtablissementTag(data.code),
+    };
   },
 
-  async updateDepartement(id: number, updates: { nom?: string; code?: string }) {
+  async updateDepartement(id: number, updates: { nom?: string; code?: string; etablissement_id?: number | null }) {
     const supabase = createClient();
+    const payload: any = {};
+    if (updates.nom !== undefined) payload.nom = updates.nom;
+    if (updates.code !== undefined) {
+      payload.code = attachEtablissementTag(updates.code, updates.etablissement_id);
+    }
     const { data, error } = await supabase
       .from("departements")
-      .update(updates)
+      .update(payload)
       .eq("id", id)
-      .select()
-      .single();
+      .select();
     if (error) throw error;
-    return data;
+    const res = data && data.length > 0 ? data[0] : payload;
+    return {
+      ...res,
+      id,
+      etablissement_id: updates.etablissement_id || (res.code ? extractEtablissementTag(res.code) : 1),
+      code: cleanEtablissementTag(res.code || updates.code || ""),
+    };
   },
 
   async deleteDepartement(id: number) {
     const supabase = createClient();
+    // 1. Unlink any classes referencing this department to prevent foreign key errors
+    await supabase.from("classes").update({ departement_id: null }).eq("departement_id", id);
+    // 2. Delete the department
     const { error } = await supabase.from("departements").delete().eq("id", id);
     if (error) throw error;
   },
 
   // ===================== CLASSES =====================
-  async getClasses() {
+  async getClasses(etablissementId?: number | null) {
     const supabase = createClient();
     const { data, error } = await supabase
       .from("classes")
       .select("*, departements(id, nom, code)")
       .order("nom");
     if (error) throw error;
-    return data;
+    const all = (data || []).map((c: any) => {
+      const deptEtab = c.departements?.code ? extractEtablissementTag(c.departements.code) : null;
+      const classEtab = extractEtablissementTag(c.nom) || deptEtab || 1;
+      return {
+        ...c,
+        etablissement_id: classEtab,
+        nom: cleanEtablissementTag(c.nom),
+        departements: c.departements
+          ? {
+              ...c.departements,
+              code: cleanEtablissementTag(c.departements.code),
+            }
+          : null,
+      };
+    });
+    if (etablissementId) {
+      return all.filter((c: any) => c.etablissement_id === etablissementId);
+    }
+    return all;
   },
 
-  async createClasse(item: { nom: string; niveau: string; effectif: number; departement_id?: number }) {
+  async createClasse(item: { nom: string; niveau: string; effectif: number; departement_id?: number; etablissement_id?: number | null }) {
     const supabase = createClient();
-    const { data, error } = await supabase.from("classes").insert([item]).select().single();
+    // Resolve next available ID to prevent 'classes_pkey' sequence collision
+    const { data: maxIdRow } = await supabase
+      .from("classes")
+      .select("id")
+      .order("id", { ascending: false })
+      .limit(1);
+    const nextId = (maxIdRow && maxIdRow[0]?.id ? maxIdRow[0].id : 0) + 1;
+
+    const payload = {
+      id: nextId,
+      nom: attachEtablissementTag(item.nom, item.etablissement_id),
+      niveau: item.niveau,
+      effectif: item.effectif,
+      departement_id: item.departement_id,
+    };
+    const { data, error } = await supabase.from("classes").insert([payload]).select().single();
     if (error) throw error;
-    return data;
+    return {
+      ...data,
+      etablissement_id: item.etablissement_id || 1,
+      nom: cleanEtablissementTag(data.nom),
+    };
   },
 
-  async updateClasse(id: number, updates: { nom?: string; niveau?: string; effectif?: number; departement_id?: number }) {
+  async updateClasse(id: number, updates: { nom?: string; niveau?: string; effectif?: number; departement_id?: number; etablissement_id?: number | null }) {
     const supabase = createClient();
+    const payload: any = { ...updates };
+    if (updates.nom !== undefined) {
+      payload.nom = attachEtablissementTag(updates.nom, updates.etablissement_id);
+    }
+    delete payload.etablissement_id;
     const { data, error } = await supabase
       .from("classes")
-      .update(updates)
+      .update(payload)
       .eq("id", id)
       .select()
       .single();
     if (error) throw error;
-    return data;
+    return {
+      ...data,
+      etablissement_id: updates.etablissement_id || extractEtablissementTag(data.nom) || 1,
+      nom: cleanEtablissementTag(data.nom),
+    };
   },
 
   async deleteClasse(id: number) {
@@ -208,30 +368,56 @@ export const SupabaseService = {
   },
 
   // ===================== SALLES =====================
-  async getSalles() {
+  async getSalles(etablissementId?: number | null) {
     const supabase = createClient();
     const { data, error } = await supabase.from("salles").select("*").order("numero");
     if (error) throw error;
-    return data;
+    const all = (data || []).map((s: any) => ({
+      ...s,
+      etablissement_id: extractEtablissementTag(s.numero) || 1,
+      numero: cleanEtablissementTag(s.numero),
+    }));
+    if (etablissementId) {
+      return all.filter((s: any) => s.etablissement_id === etablissementId);
+    }
+    return all;
   },
 
-  async createSalle(item: { numero: string; capacite: number; type: "COURS" | "TP" }) {
+  async createSalle(item: { numero: string; capacite: number; type: "COURS" | "TP"; etablissement_id?: number | null }) {
     const supabase = createClient();
-    const { data, error } = await supabase.from("salles").insert([item]).select().single();
+    const payload = {
+      numero: attachEtablissementTag(item.numero, item.etablissement_id),
+      capacite: item.capacite,
+      type: item.type,
+    };
+    const { data, error } = await supabase.from("salles").insert([payload]).select().single();
     if (error) throw error;
-    return data;
+    return {
+      ...data,
+      etablissement_id: item.etablissement_id || 1,
+      numero: cleanEtablissementTag(data.numero),
+    };
   },
 
-  async updateSalle(id: number, updates: { numero?: string; capacite?: number; type?: "COURS" | "TP" }) {
+  async updateSalle(id: number, updates: { numero?: string; capacite?: number; type?: "COURS" | "TP"; etablissement_id?: number | null }) {
     const supabase = createClient();
+    const payload: any = { ...updates };
+    if (updates.numero !== undefined) {
+      payload.numero = attachEtablissementTag(updates.numero, updates.etablissement_id);
+    }
+    delete payload.etablissement_id;
     const { data, error } = await supabase
       .from("salles")
-      .update(updates)
+      .update(payload)
       .eq("id", id)
       .select()
       .single();
     if (error) throw error;
-    return data;
+    return {
+      ...data,
+      etablissement_id: updates.etablissement_id || extractEtablissementTag(data.numero) || 1,
+      numero: cleanEtablissementTag(data.numero),
+    };
   },
 
   async deleteSalle(id: number) {
@@ -434,38 +620,65 @@ export const SupabaseService = {
   },
 
   // ===================== GROUPES TP =====================
-  async getGroupesTP() {
+  async getGroupesTP(etablissementId?: number | null) {
     const supabase = createClient();
     const { data, error } = await supabase.from("groupes_tp").select("*").order("nom");
     if (error) {
       console.warn("Notice: Table 'groupes_tp' introuvable ou inaccessible dans Supabase:", error.message);
       return [];
     }
-    return data || [];
+    const all = (data || []).map((g: any) => ({
+      ...g,
+      etablissement_id: extractEtablissementTag(g.nom) || 1,
+      nom: cleanEtablissementTag(g.nom),
+    }));
+    if (etablissementId) {
+      return all.filter((g: any) => g.etablissement_id === etablissementId);
+    }
+    return all;
   },
 
-  async createGroupeTP(item: { nom: string; capacite: number; classe_nom?: string; classe_id?: number }) {
+  async createGroupeTP(item: { nom: string; capacite: number; classe_nom?: string; classe_id?: number; etablissement_id?: number | null }) {
     const supabase = createClient();
-    const { data, error } = await supabase.from("groupes_tp").insert([item]).select();
+    const payload = {
+      nom: attachEtablissementTag(item.nom, item.etablissement_id),
+      capacite: item.capacite,
+      classe_nom: item.classe_nom,
+      classe_id: item.classe_id,
+    };
+    const { data, error } = await supabase.from("groupes_tp").insert([payload]).select();
     if (error) throw error;
     if (!data || data.length === 0) {
       throw new Error("Impossible de créer le groupe TP dans Supabase.");
     }
-    return data[0];
+    return {
+      ...data[0],
+      etablissement_id: item.etablissement_id || 1,
+      nom: cleanEtablissementTag(data[0].nom),
+    };
   },
 
-  async updateGroupeTP(id: number, updates: { nom?: string; capacite?: number; classe_nom?: string; classe_id?: number }) {
+  async updateGroupeTP(id: number, updates: { nom?: string; capacite?: number; classe_nom?: string; classe_id?: number; etablissement_id?: number | null }) {
     const supabase = createClient();
+    const payload: any = { ...updates };
+    if (updates.nom !== undefined) {
+      payload.nom = attachEtablissementTag(updates.nom, updates.etablissement_id);
+    }
+    delete payload.etablissement_id;
     const { data, error } = await supabase
       .from("groupes_tp")
-      .update(updates)
+      .update(payload)
       .eq("id", id)
       .select();
     if (error) throw error;
     if (!data || data.length === 0) {
       throw new Error("Impossible de modifier le groupe TP.");
     }
-    return data[0];
+    return {
+      ...data[0],
+      etablissement_id: updates.etablissement_id || extractEtablissementTag(data[0].nom) || 1,
+      nom: cleanEtablissementTag(data[0].nom),
+    };
   },
 
   async deleteGroupeTP(id: number) {
@@ -475,18 +688,37 @@ export const SupabaseService = {
   },
 
   // ===================== CAMPAGNES D'INSCRIPTION =====================
-  async getInscriptionsCampagnes() {
+  async getInscriptionsCampagnes(etablissementId?: number | null) {
     const supabase = createClient();
     const { data, error } = await supabase.from("inscriptions_campagnes").select("*").order("date_debut", { ascending: false });
     if (error) throw error;
-    return data;
+    const all = (data || []).map((i: any) => ({
+      ...i,
+      etablissement_id: extractEtablissementTag(i.annee) || 1,
+      annee: cleanEtablissementTag(i.annee),
+    }));
+    if (etablissementId) {
+      return all.filter((i: any) => i.etablissement_id === etablissementId);
+    }
+    return all;
   },
 
-  async createInscriptionCampagne(item: { annee: string; date_debut: string; date_fin: string; statut?: string; inscrits?: number }) {
+  async createInscriptionCampagne(item: { annee: string; date_debut: string; date_fin: string; statut?: string; inscrits?: number; etablissement_id?: number | null }) {
     const supabase = createClient();
-    const { data, error } = await supabase.from("inscriptions_campagnes").insert([item]).select().single();
+    const payload = {
+      annee: attachEtablissementTag(item.annee, item.etablissement_id),
+      date_debut: item.date_debut,
+      date_fin: item.date_fin,
+      statut: item.statut,
+      inscrits: item.inscrits,
+    };
+    const { data, error } = await supabase.from("inscriptions_campagnes").insert([payload]).select().single();
     if (error) throw error;
-    return data;
+    return {
+      ...data,
+      etablissement_id: item.etablissement_id || 1,
+      annee: cleanEtablissementTag(data.annee),
+    };
   },
 
   // ===================== NOTES =====================

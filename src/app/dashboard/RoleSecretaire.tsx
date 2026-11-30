@@ -160,6 +160,14 @@ export default function RoleSecretaire({
       setActionLoading(true);
       const val = parseFloat(noteValeur);
       const coef = parseInt(noteCoefficient, 10);
+      if (isNaN(val) || val < 0 || val > 20) {
+        setPasswordError("La note doit être comprise entre 0 et 20.");
+        return;
+      }
+      if (isNaN(coef) || coef <= 0) {
+        setPasswordError("Le coefficient doit être un entier positif (au moins 1).");
+        return;
+      }
       const created = await SupabaseService.createNote({
         etudiant_nom: noteEtudiant.trim(),
         matricule: noteMatricule.trim(),

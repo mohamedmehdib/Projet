@@ -51,6 +51,7 @@ interface TimetableManagerProps {
   canEdit?: boolean;
   title?: string;
   subtitle?: string;
+  etablissementId?: number;
 }
 
 export default function TimetableManager({
@@ -58,6 +59,7 @@ export default function TimetableManager({
   canEdit = true,
   title,
   subtitle,
+  etablissementId,
 }: TimetableManagerProps) {
   // Navigation / View modes
   const [viewMode, setViewMode] = useState<"classe" | "enseignant" | "salle">("classe");
@@ -113,8 +115,8 @@ export default function TimetableManager({
     try {
       setLoading(true);
       const [classes, salles, matieres, profiles, seances] = await Promise.all([
-        SupabaseService.getClasses().catch(() => []),
-        SupabaseService.getSalles().catch(() => []),
+        SupabaseService.getClasses(etablissementId).catch(() => []),
+        SupabaseService.getSalles(etablissementId).catch(() => []),
         SupabaseService.getMatieres().catch(() => []),
         SupabaseService.getProfiles().catch(() => []),
         SupabaseService.getSeances().catch(() => []),
@@ -135,7 +137,11 @@ export default function TimetableManager({
       }));
 
       const teachers = (profiles || [])
-        .filter((p: any) => p.role === "Enseignant" || p.role === "DirecteurDepartement")
+        .filter(
+          (p: any) =>
+            (p.role === "Enseignant" || p.role === "DirecteurDepartement") &&
+            (!etablissementId || p.etablissement_id === etablissementId || p.etablissement_id === undefined)
+        )
         .map((t: any) => ({
           id: t.id,
           nom: t.nom,
@@ -284,6 +290,11 @@ export default function TimetableManager({
   // Save (Create or Update) session
   const handleSaveSeance = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!modalForm.enseignantId) {
+      alert("Veuillez sélectionner un enseignant. L'affectation d'un enseignant est obligatoire.");
+      return;
+    }
+
     if (modalConflictReport.hasConflict) {
       alert("Veuillez résoudre les conflits avant d'enregistrer.");
       return;
@@ -542,13 +553,6 @@ export default function TimetableManager({
                       Génération auto
                     </button>
 
-                    <button
-                      onClick={() => setIsConfirmClearOpen(true)}
-                      className="p-2 rounded-xl border border-red-500/20 text-red-500 hover:bg-red-500/10 active:scale-95 transition-all"
-                      title="Vider cet emploi du temps"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
                   </>
                 )}
               </>
@@ -561,13 +565,7 @@ export default function TimetableManager({
               </div>
             )}
 
-            <button
-              onClick={() => window.print()}
-              className="p-2 rounded-xl border border-secondary/15 text-secondary/70 hover:bg-secondary/5 hover:text-secondary active:scale-95 transition-all"
-              title="Imprimer ou Exporter en PDF"
-            >
-              <Printer className="w-4 h-4" />
-            </button>
+
           </div>
         </div>
 
@@ -913,16 +911,17 @@ export default function TimetableManager({
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-xs font-bold text-secondary/80 block mb-1">
-                    Enseignant
+                    Enseignant <span className="text-rose-500 font-extrabold">*</span>
                   </label>
                   <select
+                    required
                     value={modalForm.enseignantId}
                     onChange={(e) =>
                       setModalForm({ ...modalForm, enseignantId: e.target.value })
                     }
                     className="w-full px-3 py-2 rounded-xl border border-secondary/20 bg-primary text-secondary text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-accent"
                   >
-                    <option value="">-- Aucun enseignant --</option>
+                    <option value="">-- Choisir un enseignant (Obligatoire) --</option>
                     {teachersList.map((t) => (
                       <option key={t.id} value={t.id}>
                         {t.prenom} {t.nom}

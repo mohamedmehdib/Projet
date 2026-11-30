@@ -1,13 +1,15 @@
 import { createClient } from "@/lib/supabase/client";
 import { User, UserRole } from "@/types/schema";
 import { MOCK_USERS } from "@/lib/mockData";
+import { extractEtablissementTag, cleanEtablissementTag } from "@/lib/supabaseDb";
 
 export type AuthUser = User | null;
 
 /**
  * Maps Supabase Profile + Auth data to the application's User model
  */
-export function mapProfileToUser(profile: any): User {
+export function mapProfileToUser(profile: any, etablissementNom?: string, fallbackEtabId?: number): User {
+  const taggedEtabId = extractEtablissementTag(profile.specialite);
   return {
     id: profile.id, // UUID from auth.users / profiles
     nom: profile.nom || "",
@@ -19,9 +21,47 @@ export function mapProfileToUser(profile: any): User {
     matricule: profile.matricule || undefined,
     dateInscription: profile.date_inscription || undefined,
     grade: profile.grade || undefined,
-    specialite: profile.specialite || undefined,
+    specialite: cleanEtablissementTag(profile.specialite) || undefined,
     bureau: profile.bureau || undefined,
+    etablissementId: taggedEtabId || fallbackEtabId || (profile.role === "DirecteurEtablissement" ? 1 : undefined),
+    etablissementNom: etablissementNom || undefined,
   };
+}
+
+/**
+ * Helper to resolve the user's institution (id & name)
+ */
+async function resolveUserInstitut(userId: string, taggedEtabId?: number | null): Promise<{ id: number; nom: string } | null> {
+  const supabase = createClient();
+  try {
+    // 1. If user is DirecteurEtablissement with an institut assigned in DB
+    const { data: dirInst } = await supabase
+      .from("instituts")
+      .select("id, nom")
+      .eq("directeur_id", userId)
+      .limit(1);
+
+    if (dirInst && dirInst.length > 0) {
+      return { id: dirInst[0].id, nom: dirInst[0].nom };
+    }
+
+    // 2. If user has a tagged etabId in specialite
+    if (taggedEtabId) {
+      const { data: taggedInst } = await supabase
+        .from("instituts")
+        .select("id, nom")
+        .eq("id", taggedEtabId)
+        .limit(1);
+      if (taggedInst && taggedInst.length > 0) {
+        return { id: taggedInst[0].id, nom: taggedInst[0].nom };
+      }
+    }
+
+    // 3. Fallback to default Iset Sousse
+    return { id: 1, nom: "ISET Sousse" };
+  } catch {
+    return { id: 1, nom: "ISET Sousse" };
+  }
 }
 
 /**
@@ -76,6 +116,8 @@ export async function loginWithSupabase(
   if (profileErr || !profile) {
     // Fallback using auth metadata if profile query fails or trigger is pending
     const meta = data.user.user_metadata || {};
+    const taggedId = extractEtablissementTag(meta.specialite);
+    const inst = await resolveUserInstitut(data.user.id, taggedId);
     const fallbackUser: User = {
       id: data.user.id as any,
       nom: meta.nom || "",
@@ -86,13 +128,17 @@ export async function loginWithSupabase(
       role: (meta.role as UserRole) || "Etudiant",
       matricule: meta.matricule,
       grade: meta.grade,
-      specialite: meta.specialite,
+      specialite: cleanEtablissementTag(meta.specialite),
       bureau: meta.bureau,
+      etablissementId: inst?.id || 1,
+      etablissementNom: inst?.nom || "ISET Sousse",
     };
     return { ok: true, user: fallbackUser };
   }
 
-  return { ok: true, user: mapProfileToUser(profile) };
+  const taggedId = extractEtablissementTag(profile.specialite);
+  const inst = await resolveUserInstitut(profile.id, taggedId);
+  return { ok: true, user: mapProfileToUser(profile, inst?.nom, inst?.id) };
 }
 
 /**
@@ -138,17 +184,27 @@ export async function signupWithSupabase(params: {
     };
   }
 
+  let createdInstId: number | undefined = undefined;
+
   // If user signed up with établissement details, record the institut
   if (params.institutNom) {
     try {
-      await supabase.from("instituts").insert([
+      const { data: instData } = await supabase.from("instituts").insert([
         {
           nom: params.institutNom.trim(),
           adresse: params.institutAdresse?.trim() || "",
           telephone: params.institutTelephone ?? null,
           directeur_id: data.user.id,
         },
-      ]);
+      ]).select();
+      if (instData && instData.length > 0) {
+        createdInstId = instData[0].id;
+        // Tag directeur's specialite with new institut ID
+        await supabase
+          .from("profiles")
+          .update({ specialite: `[etab:${createdInstId}]` })
+          .eq("id", data.user.id);
+      }
     } catch (e) {
       console.warn("Could not record institut details:", e);
     }
@@ -167,6 +223,8 @@ export async function signupWithSupabase(params: {
     grade: params.grade,
     specialite: params.specialite,
     bureau: params.bureau,
+    etablissementId: createdInstId || 1,
+    etablissementNom: params.institutNom?.trim() || "ISET Sousse",
   };
 
   return { ok: true, user: newUser };
@@ -199,6 +257,8 @@ export async function getCurrentUser(): Promise<User | null> {
 
   if (!profile) {
     const meta = session.user.user_metadata || {};
+    const taggedId = extractEtablissementTag(meta.specialite);
+    const inst = await resolveUserInstitut(session.user.id, taggedId);
     return {
       id: session.user.id as any,
       nom: meta.nom || "",
@@ -209,10 +269,14 @@ export async function getCurrentUser(): Promise<User | null> {
       role: (meta.role as UserRole) || "Etudiant",
       matricule: meta.matricule,
       grade: meta.grade,
-      specialite: meta.specialite,
+      specialite: cleanEtablissementTag(meta.specialite),
       bureau: meta.bureau,
+      etablissementId: inst?.id || 1,
+      etablissementNom: inst?.nom || "ISET Sousse",
     };
   }
 
-  return mapProfileToUser(profile);
+  const taggedId = extractEtablissementTag(profile.specialite);
+  const inst = await resolveUserInstitut(profile.id, taggedId);
+  return mapProfileToUser(profile, inst?.nom, inst?.id);
 }
