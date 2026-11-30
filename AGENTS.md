@@ -89,6 +89,30 @@ Le système repose sur 6 rôles distincts (`UserRole` dans `src/types/schema.ts`
   - Les champs `Date Début`, `Date Fin` et le compteur `Inscrits` sont masqués du formulaire et de la vue tableau pour conserver un affichage minimaliste centré sur **Année Univ.** et **Statut**.
   - La logique backend continue de fournir les dates par défaut pour la compatibilité base de données.
 
+### D. Multi-Tenancy & Cloisonnement par Établissement (`public.instituts`)
+- Chaque `DirecteurEtablissement` supervise exclusivement les données relatives à son institut (`currentUser.etablissementId`).
+- **Tag d'Établissement `[etab:<id>]`** :
+  - Les entités sans colonne directe d'établissement utilisent un tag transparent `[etab:<id>]` géré par `SupabaseService` (`attachEtablissementTag`, `extractEtablissementTag`, `cleanEtablissementTag`).
+  - **Profils** : Le tag d'établissement est persisté dans `profiles.specialite` et **doit obligatoirement être préservé** lors de toute mise à jour de profil (`updateProfile`).
+  - **Départements, Classes, Salles, Groupes TP, Campagnes** : Les tags sont insérés et nettoyés automatiquement pour l'affichage de l'interface utilisateur.
+  - La barre latérale et les composants métier affichent dynamiquement le nom de l'établissement du compte connecté (`currentUser.etablissementNom`).
+
+### E. Intégrité Relationnelle des Départements (Cascade & Suppression)
+- **Modification de nom de département** :
+  - Doit se répercuter en cascade sur le champ `specialite` des enseignants et directeurs de département associés, tout en préservant leur tag d'établissement `[etab:<id>]`.
+  - Doit mettre à jour le libellé de département pour toutes les classes rattachées.
+- **Suppression d'un département** :
+  - Détacher obligatoirement les classes (`classes.departement_id = null`) avant de supprimer la ligne du département pour éviter toute violation de clé étrangère.
+  - Réinitialiser le champ département des enseignants à `"Non assigné"`.
+  - Rétrograder automatiquement le rôle de tout `DirecteurDepartement` associé au département supprimé en `Enseignant`.
+
+### F. Validation Stricte des Entrées Numériques (Aucune Valeur Négative)
+- **Règle absolue** : Aucun champ numérique ne doit accepter de valeurs négatives ou nulles lorsqu'invalides.
+  - **Effectif des classes** : `min="1"` et validation `eff > 0`.
+  - **Capacité des salles** : `min="1"` et validation `cap > 0`.
+  - **Capacité des groupes TP** : `min="1"` et validation `requestedCap > 0` (et `requestedCap <= classe.effectif`).
+  - **Notes & Coefficients** (Secrétaire) : Notes restreintes à l'intervalle `[0, 20]`, coefficients `>= 1`.
+
 ---
 
 ## 3. Base de Données & Directives Supabase
@@ -102,5 +126,7 @@ Le système repose sur 6 rôles distincts (`UserRole` dans `src/types/schema.ts`
 - **Éviter `.single()` sur les mutations** :
   - Ne jamais utiliser `.update().select().single()` pour les opérations de mise à jour, car PostgREST lève l'exception `PGRST116: Cannot coerce the result to a single JSON object` si aucune ligne n'est immédiatement retournée.
   - Utiliser systématiquement `.update().select()` et vérifier `data && data.length > 0 ? data[0] : ...`.
+- **Génération Sécurisée des Clés Primaires (`classes_pkey`)** :
+  - Lors de la création d'enregistrements dans des tables dont la séquence d'auto-incrémentation peut être désynchronisée (notamment `classes`), calculer et spécifier le prochain identifiant disponible (`MAX(id) + 1`) pour prévenir l'erreur `duplicate key value violates unique constraint "classes_pkey"`.
 - **Synchronisation Vercel & Local** :
   - Les variables d'environnement `NEXT_PUBLIC_SUPABASE_URL` et `NEXT_PUBLIC_SUPABASE_ANON_KEY` doivent être identiques et actives sur les déploiements de prévisualisation et production Vercel.

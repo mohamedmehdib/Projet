@@ -157,13 +157,18 @@ export async function signupWithSupabase(params: {
   institutNom?: string;
   institutAdresse?: string;
   institutTelephone?: number | null;
-}): Promise<{ ok: true; user: User } | { ok: false; error: string }> {
+}): Promise<
+  | { ok: true; user: User; requiresEmailConfirmation: boolean }
+  | { ok: false; error: string }
+> {
   const supabase = createClient();
 
   const { data, error } = await supabase.auth.signUp({
     email: params.email.trim(),
     password: params.password,
     options: {
+      emailRedirectTo:
+        typeof window !== "undefined" ? `${window.location.origin}/login` : undefined,
       data: {
         nom: params.nom.trim(),
         prenom: params.prenom.trim(),
@@ -227,7 +232,11 @@ export async function signupWithSupabase(params: {
     etablissementNom: params.institutNom?.trim() || "ISET Sousse",
   };
 
-  return { ok: true, user: newUser };
+  return {
+    ok: true,
+    user: newUser,
+    requiresEmailConfirmation: !data.session,
+  };
 }
 
 /**

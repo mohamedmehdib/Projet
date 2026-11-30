@@ -47,6 +47,7 @@ export default function SignupPage() {
 
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [verificationSent, setVerificationSent] = useState(false);
 
   const handleSignup = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -66,8 +67,15 @@ export default function SignupPage() {
     }
 
     try {
+      const cleanTel = etablissementTelephone.replace(/\D/g, "");
+      if (etablissementTelephone.trim() && cleanTel.length !== 8) {
+        setError("Le numéro de téléphone doit contenir exactement 8 chiffres.");
+        setLoading(false);
+        return;
+      }
+
       // User is always registered as DirecteurEtablissement
-      const parsedTel = etablissementTelephone ? parseInt(etablissementTelephone.replace(/\D/g, ""), 10) : null;
+      const parsedTel = cleanTel ? parseInt(cleanTel, 10) : null;
       const result = await signupWithSupabase({
         email: email.trim(),
         password,
@@ -81,6 +89,12 @@ export default function SignupPage() {
 
       if (!result.ok) {
         setError(result.error);
+        setLoading(false);
+        return;
+      }
+
+      if (result.requiresEmailConfirmation) {
+        setVerificationSent(true);
         setLoading(false);
         return;
       }
@@ -206,6 +220,28 @@ export default function SignupPage() {
             </div>
           )}
 
+          {verificationSent ? (
+            <div className="p-6 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-center space-y-4">
+              <div className="w-12 h-12 rounded-full bg-emerald-500/20 text-emerald-500 flex items-center justify-center mx-auto">
+                <Mail className="w-6 h-6" />
+              </div>
+              <h2 className="text-lg font-bold text-secondary">
+                Vérifiez votre boîte email
+              </h2>
+              <p className="text-sm text-secondary/70">
+                Un lien de confirmation vient d&apos;être envoyé à{" "}
+                <span className="font-semibold text-secondary">{email}</span>.
+                Cliquez sur ce lien pour activer votre compte avant de vous connecter.
+              </p>
+              <Link
+                href="/login"
+                className="inline-flex items-center justify-center gap-2 w-full py-3 px-4 rounded-xl bg-accent text-white font-semibold text-sm hover:opacity-90 transition"
+              >
+                <span>Aller à la page de connexion</span>
+                <ArrowRight className="w-4 h-4" />
+              </Link>
+            </div>
+          ) : (
           <form onSubmit={handleSignup} className="space-y-4">
             {/* Section 1: Établissement */}
             <div className="p-4 rounded-2xl border border-secondary/15 bg-secondary/[0.02] space-y-3">
@@ -255,12 +291,16 @@ export default function SignupPage() {
                   <div className="relative flex items-center">
                     <Phone className="w-4 h-4 text-secondary/40 absolute left-3 pointer-events-none" />
                     <input
-                      type="number"
+                      type="tel"
                       inputMode="numeric"
+                      maxLength={8}
+                      pattern="\d{8}"
                       value={etablissementTelephone}
-                      onChange={(e) => setEtablissementTelephone(e.target.value)}
+                      onChange={(e) =>
+                        setEtablissementTelephone(e.target.value.replace(/\D/g, "").slice(0, 8))
+                      }
                       placeholder="Ex: 73307960"
-                      className="w-full h-10 pl-9 pr-3 rounded-xl border border-secondary/20 bg-secondary/3 text-secondary placeholder:text-secondary/40 text-xs sm:text-sm focus:outline-hidden focus:border-accent focus:ring-2 focus:ring-accent/20 focus:bg-primary transition-all [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                      className="w-full h-10 pl-9 pr-3 rounded-xl border border-secondary/20 bg-secondary/3 text-secondary placeholder:text-secondary/40 text-xs sm:text-sm focus:outline-hidden focus:border-accent focus:ring-2 focus:ring-accent/20 focus:bg-primary transition-all"
                     />
                   </div>
                 </div>
@@ -362,6 +402,7 @@ export default function SignupPage() {
               )}
             </button>
           </form>
+          )}
 
           <div className="mt-4 pt-3 border-t border-secondary/10 flex items-center justify-between text-xs text-secondary/60">
             <span>Vous avez déjà un compte ?</span>
