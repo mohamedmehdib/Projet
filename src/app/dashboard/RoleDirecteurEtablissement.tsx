@@ -101,6 +101,7 @@ export default function RoleDirecteurEtablissement({
   const [editUserSpecialite, setEditUserSpecialite] = useState("");
   const [editUserBureau, setEditUserBureau] = useState("");
   const [editUserMatricule, setEditUserMatricule] = useState("");
+  const [editUserClasse, setEditUserClasse] = useState("");
 
   // Edit classe modal state
   const [editingClasse, setEditingClasse] = useState<any | null>(null);
@@ -131,6 +132,7 @@ export default function RoleDirecteurEtablissement({
   const [newUserGrade, setNewUserGrade] = useState("Maître Assistant");
   const [newUserSpecialite, setNewUserSpecialite] = useState("");
   const [newUserMatricule, setNewUserMatricule] = useState("");
+  const [newUserClasse, setNewUserClasse] = useState("");
   const [newUserBureau, setNewUserBureau] = useState("Bureau 102");
   const [lastCreatedCredentials, setLastCreatedCredentials] = useState<{
     nom: string;
@@ -158,7 +160,7 @@ export default function RoleDirecteurEtablissement({
   // New groupe form state
   const [groupeNom, setGroupeNom] = useState("");
   const [groupeCapacite, setGroupeCapacite] = useState("");
-  const [groupeClasse, setGroupeClasse] = useState("DSI3.3");
+  const [groupeClasse, setGroupeClasse] = useState("");
 
   // New inscription form state
   const [anneeInsc, setAnneeInsc] = useState("2026 - 2027");
@@ -353,6 +355,19 @@ export default function RoleDirecteurEtablissement({
           : `enseignant${randomThreeDigits}`;
 
       const userEtabId = currentUser.etablissementId || 1;
+      const resolvedStudentClasse =
+        roleToAdd === "Etudiant"
+          ? classesList.some((c) => c.nom === newUserClasse)
+            ? newUserClasse
+            : classesList[0]?.nom || ""
+          : undefined;
+      const resolvedSpecialite =
+        roleToAdd === "Etudiant"
+          ? resolvedStudentClasse
+          : roleToAdd === "Enseignant"
+          ? newUserSpecialite
+          : undefined;
+
       const created = await SupabaseService.createUser({
         nom: newUserNom.trim(),
         prenom: newUserPrenom.trim(),
@@ -361,7 +376,7 @@ export default function RoleDirecteurEtablissement({
         role: roleToAdd,
         matricule: resolvedMatricule,
         grade: roleToAdd === "Enseignant" ? newUserGrade : undefined,
-        specialite: roleToAdd === "Enseignant" ? newUserSpecialite : undefined,
+        specialite: resolvedSpecialite,
         bureau: roleToAdd === "Enseignant" ? newUserBureau : undefined,
         etablissement_id: userEtabId,
       });
@@ -374,7 +389,7 @@ export default function RoleDirecteurEtablissement({
         role: roleToAdd,
         matricule: resolvedMatricule,
         grade: newUserGrade,
-        specialite: newUserSpecialite,
+        specialite: resolvedSpecialite,
         bureau: newUserBureau,
         statut: "Actif",
       };
@@ -406,6 +421,7 @@ export default function RoleDirecteurEtablissement({
       setNewUserEmail("");
       setNewUserPassword("");
       setNewUserMatricule("");
+      setNewUserClasse("");
     } catch (err: any) {
       console.error("Error creating user:", err?.message || err);
       const errorMsg =
@@ -738,6 +754,7 @@ export default function RoleDirecteurEtablissement({
     setEditUserSpecialite(user.specialite || "Informatique");
     setEditUserBureau(user.bureau || "Bureau 102");
     setEditUserMatricule(user.matricule || "");
+    setEditUserClasse(user.role === "Etudiant" ? (user.specialite || classesList[0]?.nom || "") : "");
   };
 
   const handleSaveEditUser = async (e: React.FormEvent) => {
@@ -770,6 +787,7 @@ export default function RoleDirecteurEtablissement({
       }
       if (editingUser.role === "Etudiant") {
         updates.matricule = editUserMatricule.trim();
+        updates.specialite = editUserClasse;
       }
 
       await SupabaseService.updateProfile(editingUser.id, updates);
@@ -841,12 +859,15 @@ export default function RoleDirecteurEtablissement({
         etablissement_id: userEtabId,
       });
 
+      const oldClassName = editingClasse.nom;
+      const newClassName = editClasseNom.trim();
+
       setClassesList((prev) =>
         prev.map((c) =>
           c.id === editingClasse.id
             ? {
                 ...c,
-                nom: editClasseNom.trim(),
+                nom: newClassName,
                 niveau: editClasseNiveau.trim(),
                 effectif: eff,
                 departement_id: deptIdNum || null,
@@ -855,6 +876,19 @@ export default function RoleDirecteurEtablissement({
             : c
         )
       );
+
+      if (oldClassName !== newClassName) {
+        setGroupesList((prev) =>
+          prev.map((g) => (g.classe === oldClassName ? { ...g, classe: newClassName } : g))
+        );
+        setUsersList((prev) =>
+          prev.map((u) =>
+            u.role === "Etudiant" && u.specialite === oldClassName
+              ? { ...u, specialite: newClassName }
+              : u
+          )
+        );
+      }
 
       setEditingClasse(null);
       setFormSuccess("Classe mise à jour avec succès !");
@@ -997,8 +1031,19 @@ export default function RoleDirecteurEtablissement({
   const handleDeleteClasse = async (id: number) => {
     try {
       setDeletingId(id);
+      const deletedClasse = classesList.find((c) => c.id === id);
       await SupabaseService.deleteClasse(id).catch(() => {});
       setClassesList((prev) => prev.filter((c) => c.id !== id));
+      if (deletedClasse) {
+        setGroupesList((prev) => prev.filter((g) => g.classe !== deletedClasse.nom));
+        setUsersList((prev) =>
+          prev.map((u) =>
+            u.role === "Etudiant" && u.specialite === deletedClasse.nom
+              ? { ...u, specialite: "" }
+              : u
+          )
+        );
+      }
       setFormSuccess("Classe supprimée.");
       setTimeout(() => setFormSuccess(null), 3000);
     } catch (err: any) {
@@ -1078,7 +1123,14 @@ export default function RoleDirecteurEtablissement({
   // 5. ADD & DELETE GROUPE TP
   const handleAddGroupe = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!groupeNom || !groupeCapacite || !groupeClasse) return;
+    const activeGroupeClasse = classesList.some((c) => c.nom === groupeClasse)
+      ? groupeClasse
+      : classesList[0]?.nom || "";
+    if (!groupeNom || !groupeCapacite || !activeGroupeClasse) {
+      setFormError("Veuillez renseigner tous les champs et sélectionner une classe.");
+      setTimeout(() => setFormError(null), 5000);
+      return;
+    }
 
     const requestedCap = parseInt(groupeCapacite, 10);
     if (isNaN(requestedCap) || requestedCap <= 0) {
@@ -1088,20 +1140,25 @@ export default function RoleDirecteurEtablissement({
     }
 
     // Trouver la classe rattachée et son effectif total
-    const targetClasse = classesList.find((c) => c.nom === groupeClasse);
-    const classeTotalEffectif = targetClasse ? targetClasse.effectif : 28;
+    const targetClasse = classesList.find((c) => c.nom === activeGroupeClasse);
+    if (!targetClasse) {
+      setFormError("Veuillez sélectionner une classe valide.");
+      setTimeout(() => setFormError(null), 5000);
+      return;
+    }
+    const classeTotalEffectif = targetClasse.effectif;
 
     // Problème 1 : La capacité d'un seul groupe ne peut pas dépasser l'effectif total de la classe
     if (requestedCap > classeTotalEffectif) {
       setFormError(
-        `Impossible de créer ce groupe : la capacité demandée (${requestedCap} étudiants) dépasse l'effectif total de la classe ${groupeClasse} (${classeTotalEffectif} étudiants).`
+        `Impossible de créer ce groupe : la capacité demandée (${requestedCap} étudiants) dépasse l'effectif total de la classe ${targetClasse.nom} (${classeTotalEffectif} étudiants).`
       );
       setTimeout(() => setFormError(null), 6000);
       return;
     }
 
     // Calculer la somme des capacités des groupes TP déjà existants pour cette classe
-    const existingGroupesForClass = groupesList.filter((g) => g.classe === groupeClasse);
+    const existingGroupesForClass = groupesList.filter((g) => g.classe === targetClasse.nom);
     const currentSumCapacite = existingGroupesForClass.reduce((sum, g) => sum + (g.capacite || 0), 0);
 
     // Problème 2 : La somme cumulée de tous les groupes TP ne doit pas dépasser l'effectif de la classe
@@ -1109,7 +1166,7 @@ export default function RoleDirecteurEtablissement({
     if (newTotalCapacite > classeTotalEffectif) {
       const placesRestantes = Math.max(0, classeTotalEffectif - currentSumCapacite);
       setFormError(
-        `Dépassement d'effectif : la classe ${groupeClasse} compte ${classeTotalEffectif} étudiants. Les groupes existants occupent déjà ${currentSumCapacite} places. Il ne reste que ${placesRestantes} place(s) disponible(s).`
+        `Dépassement d'effectif : la classe ${targetClasse.nom} compte ${classeTotalEffectif} étudiants. Les groupes existants occupent déjà ${currentSumCapacite} places. Il ne reste que ${placesRestantes} place(s) disponible(s).`
       );
       setTimeout(() => setFormError(null), 7000);
       return;
@@ -1121,31 +1178,30 @@ export default function RoleDirecteurEtablissement({
       (g) => g.nom.trim().toLowerCase() === cleanNom
     );
     if (existingGroupe) {
-      setFormError(`Le groupe "${groupeNom.trim()}" existe déjà pour la classe ${groupeClasse}.`);
+      setFormError(`Le groupe "${groupeNom.trim()}" existe déjà pour la classe ${targetClasse.nom}.`);
       setTimeout(() => setFormError(null), 6000);
       return;
     }
 
     try {
       setActionLoading(true);
-      const matchedClasseObj = classesList.find((c) => c.nom === groupeClasse);
       const userEtabId = currentUser.etablissementId || 1;
       const created = await SupabaseService.createGroupeTP({
         nom: groupeNom.trim(),
         capacite: requestedCap,
-        classe_nom: groupeClasse,
-        classe_id: matchedClasseObj ? matchedClasseObj.id : undefined,
+        classe_nom: targetClasse.nom,
+        classe_id: targetClasse.id,
         etablissement_id: userEtabId,
-      }).catch(() => ({ id: Date.now(), nom: groupeNom.trim(), capacite: requestedCap, classe_nom: groupeClasse }));
+      }).catch(() => ({ id: Date.now(), nom: groupeNom.trim(), capacite: requestedCap, classe_nom: targetClasse.nom }));
 
       setGroupesList((prev) => [
         ...prev,
-        { id: created.id, nom: groupeNom.trim(), capacite: requestedCap, classe: groupeClasse },
+        { id: created.id, nom: groupeNom.trim(), capacite: requestedCap, classe: targetClasse.nom },
       ]);
       setGroupeNom("");
       setGroupeCapacite("");
       setFormSuccess(
-        `Groupe TP "${groupeNom.trim()}" créé avec succès ! (${newTotalCapacite}/${classeTotalEffectif} places attribuées pour ${groupeClasse})`
+        `Groupe TP "${groupeNom.trim()}" créé avec succès ! (${newTotalCapacite}/${classeTotalEffectif} places attribuées pour ${targetClasse.nom})`
       );
       setTimeout(() => setFormSuccess(null), 5000);
     } catch (err: any) {
@@ -1176,7 +1232,12 @@ export default function RoleDirecteurEtablissement({
     }
 
     const targetClasse = classesList.find((c) => c.nom === editGroupeClasse);
-    const classeTotalEffectif = targetClasse ? targetClasse.effectif : 28;
+    if (!targetClasse) {
+      setFormError("Veuillez sélectionner une classe valide.");
+      setTimeout(() => setFormError(null), 5000);
+      return;
+    }
+    const classeTotalEffectif = targetClasse.effectif;
 
     if (requestedCap > classeTotalEffectif) {
       setFormError(
@@ -1279,7 +1340,7 @@ export default function RoleDirecteurEtablissement({
         statut: "Ouverte",
         inscrits: 0,
         etablissement_id: userEtabId,
-      }).catch(() => ({ id: Date.now(), annee: anneeInsc.trim(), date_debut: dateDebutInsc, date_fin: dateFinInsc, statut: "Ouverte", inscrits: 0 }));
+      });
 
       setInscriptionsList((prev) => [
         ...prev,
@@ -1296,7 +1357,7 @@ export default function RoleDirecteurEtablissement({
       setTimeout(() => setFormSuccess(null), 4000);
     } catch (err: any) {
       console.error("Error creating registration campaign:", err);
-      setFormError("Erreur lors de la création de la campagne.");
+      setFormError(err?.message || "Erreur lors de la création de la campagne.");
       setTimeout(() => setFormError(null), 5000);
     } finally {
       setActionLoading(false);
@@ -1605,7 +1666,7 @@ export default function RoleDirecteurEtablissement({
                     <X className="w-4 h-4" />
                   </button>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-5 gap-3">
                   <div>
                     <label className="block text-[11px] font-semibold text-secondary/70 mb-1">Nom</label>
                     <input type="text" required value={editUserNom} onChange={(e) => setEditUserNom(e.target.value)} className="w-full h-9 px-3 rounded-xl border border-secondary/20 bg-primary text-xs text-secondary font-medium focus:outline-hidden focus:border-indigo-500" />
@@ -1621,6 +1682,17 @@ export default function RoleDirecteurEtablissement({
                   <div>
                     <label className="block text-[11px] font-semibold text-secondary/70 mb-1">Matricule</label>
                     <input type="text" value={editUserMatricule} onChange={(e) => setEditUserMatricule(e.target.value)} className="w-full h-9 px-3 rounded-xl border border-secondary/20 bg-primary text-xs text-secondary font-medium focus:outline-hidden focus:border-indigo-500" />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-secondary/70 mb-1">Classe</label>
+                    <select value={editUserClasse} onChange={(e) => setEditUserClasse(e.target.value)} className="w-full h-9 px-3 rounded-xl border border-secondary/20 bg-primary text-xs text-secondary font-medium focus:outline-hidden focus:border-indigo-500">
+                      <option value="">Non assignée</option>
+                      {classesList.map((c) => (
+                        <option key={c.id} value={c.nom}>
+                          {c.nom} ({c.niveau})
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 </div>
                 <div className="pt-2 flex justify-end gap-2 border-t border-indigo-500/15">
@@ -1658,6 +1730,24 @@ export default function RoleDirecteurEtablissement({
                     </label>
                     <input type="text" placeholder="ex: ETU-2026-0982" value={newUserMatricule} onChange={(e) => setNewUserMatricule(e.target.value)} className="w-full h-9 px-3 rounded-xl border border-secondary/20 bg-primary text-xs text-secondary font-medium focus:outline-hidden focus:border-accent" />
                   </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold text-secondary/70 mb-1">Classe</label>
+                    <select
+                      value={classesList.some((c) => c.nom === newUserClasse) ? newUserClasse : classesList[0]?.nom || ""}
+                      onChange={(e) => setNewUserClasse(e.target.value)}
+                      className="w-full h-9 px-3 rounded-xl border border-secondary/20 bg-primary text-xs text-secondary font-medium focus:outline-hidden focus:border-accent"
+                    >
+                      {classesList.length === 0 ? (
+                        <option value="">Aucune classe disponible</option>
+                      ) : (
+                        classesList.map((c) => (
+                          <option key={c.id} value={c.nom}>
+                            {c.nom} ({c.niveau})
+                          </option>
+                        ))
+                      )}
+                    </select>
+                  </div>
                 </div>
                 <div className="pt-2 flex justify-end gap-2">
                   <button type="button" onClick={() => setIsAddingUser(false)} className="px-3 py-1.5 rounded-xl border border-secondary/20 text-xs font-semibold text-secondary/70 hover:bg-secondary/5">Annuler</button>
@@ -1683,6 +1773,7 @@ export default function RoleDirecteurEtablissement({
                       <th className="py-3 px-3">Prénom</th>
                       <th className="py-3 px-3">Email</th>
                       <th className="py-3 px-3">Matricule</th>
+                      <th className="py-3 px-3">Classe</th>
                       <th className="py-3 px-3 text-center">Action</th>
                     </tr>
                   </thead>
@@ -1696,6 +1787,11 @@ export default function RoleDirecteurEtablissement({
                           <td className="py-3.5 px-3 text-secondary">{u.prenom}</td>
                           <td className="py-3.5 px-3 text-secondary font-mono text-xs">{u.email}</td>
                           <td className="py-3.5 px-3 text-secondary font-mono text-xs">{u.matricule || ("ETU-" + String(u.id).slice(0, 4))}</td>
+                          <td className="py-3.5 px-3">
+                            <span className="px-2 py-0.5 rounded-lg bg-accent/10 text-accent text-[11px] font-semibold">
+                              {u.specialite || "Non assignée"}
+                            </span>
+                          </td>
                           <td className="py-3.5 px-3 text-center">
                             <div className="flex items-center justify-center gap-1.5">
                               <button
@@ -1945,71 +2041,6 @@ export default function RoleDirecteurEtablissement({
               </div>
             )}
 
-            {/* Directeurs de Département Table / Section */}
-            <div className="mt-8 pt-6 border-t border-secondary/10">
-              <div className="flex items-center justify-between mb-4">
-                <div>
-                  <h4 className="text-xs font-bold text-secondary flex items-center gap-1.5">
-                    <Users className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400" />
-                    Directeurs de Département enregistrés
-                  </h4>
-                  <p className="text-[10px] text-secondary/50">Responsables de départements ayant accès au portail</p>
-                </div>
-              </div>
-
-              {usersList.filter((u) => u.role === "DirecteurDepartement").length === 0 ? (
-                <div className="p-4 rounded-xl border border-dashed border-secondary/20 text-center text-secondary/50 text-xs">
-                  Aucun compte Directeur de Département créé pour le moment.
-                </div>
-              ) : (
-                <div className="overflow-x-auto rounded-xl border border-secondary/10">
-                  <table className="w-full text-left text-xs">
-                    <thead>
-                      <tr className="bg-secondary/5 border-b border-secondary/10 text-[10px] font-extrabold text-secondary/50 uppercase tracking-wider">
-                        <th className="py-2.5 px-3">Nom complet</th>
-                        <th className="py-2.5 px-3">Email</th>
-                        <th className="py-2.5 px-3">Bureau</th>
-                        <th className="py-2.5 px-3 text-center">Action</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-secondary/10">
-                      {usersList
-                        .filter((u) => u.role === "DirecteurDepartement")
-                        .map((u) => (
-                          <tr key={u.id} className="hover:bg-secondary/5 transition-colors">
-                            <td className="py-2.5 px-3 font-semibold text-secondary">
-                              {u.nom} {u.prenom}
-                            </td>
-                            <td className="py-2.5 px-3 font-mono text-xs text-secondary/80">{u.email}</td>
-                            <td className="py-2.5 px-3 text-secondary/70">{u.bureau || "Direction"}</td>
-                            <td className="py-2.5 px-3 text-center">
-                              <div className="flex items-center justify-center gap-1">
-                                <button
-                                  type="button"
-                                  onClick={() => handleOpenEditUser(u)}
-                                  title="Modifier ce directeur"
-                                  className="p-1 rounded-md text-secondary/50 hover:text-indigo-500 hover:bg-indigo-500/10 transition-colors"
-                                >
-                                  <Edit className="w-3.5 h-3.5" />
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={deletingId === u.id}
-                                  onClick={() => handleDeleteUser(u.id, "Directeur de Département")}
-                                  title="Supprimer ce compte"
-                                  className="p-1 rounded-md text-secondary/50 hover:text-rose-500 hover:bg-rose-500/10 transition-colors disabled:opacity-40"
-                                >
-                                  {deletingId === u.id ? <Loader2 className="w-3.5 h-3.5 animate-spin text-rose-500" /> : <Trash2 className="w-3.5 h-3.5" />}
-                                </button>
-                              </div>
-                            </td>
-                          </tr>
-                        ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </div>
           </div>
         </div>
       )}
@@ -2469,10 +2500,14 @@ export default function RoleDirecteurEtablissement({
                       <div className="flex items-center justify-between mb-1">
                         <label className="block text-xs font-semibold text-secondary/70">Classe rattachée</label>
                         {(() => {
-                          const matchedCl = classesList.find((c) => c.nom === groupeClasse);
-                          const totalEff = matchedCl ? matchedCl.effectif : 28;
+                          const activeGroupeClasse =
+                            classesList.some((c) => c.nom === groupeClasse)
+                              ? groupeClasse
+                              : classesList[0]?.nom || "";
+                          const matchedCl = classesList.find((c) => c.nom === activeGroupeClasse);
+                          const totalEff = matchedCl ? matchedCl.effectif : 0;
                           const usedEff = groupesList
-                            .filter((g) => g.classe === groupeClasse)
+                            .filter((g) => g.classe === activeGroupeClasse)
                             .reduce((sum, g) => sum + (g.capacite || 0), 0);
                           const remaining = Math.max(0, totalEff - usedEff);
                           return (
@@ -2482,7 +2517,7 @@ export default function RoleDirecteurEtablissement({
                           );
                         })()}
                       </div>
-                      <select value={groupeClasse} onChange={(e) => setGroupeClasse(e.target.value)} className="w-full h-9 px-3 rounded-xl border border-secondary/20 bg-secondary/5 text-xs text-secondary font-medium focus:outline-hidden focus:border-accent">
+                      <select value={classesList.some((c) => c.nom === groupeClasse) ? groupeClasse : classesList[0]?.nom || ""} onChange={(e) => setGroupeClasse(e.target.value)} className="w-full h-9 px-3 rounded-xl border border-secondary/20 bg-secondary/5 text-xs text-secondary font-medium focus:outline-hidden focus:border-accent">
                         {classesList.map(c => <option key={c.id} value={c.nom}>{c.nom} ({c.niveau} · {c.effectif} étudiants)</option>)}
                       </select>
                     </div>

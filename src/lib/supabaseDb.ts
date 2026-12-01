@@ -342,6 +342,13 @@ export const SupabaseService = {
 
   async updateClasse(id: number, updates: { nom?: string; niveau?: string; effectif?: number; departement_id?: number; etablissement_id?: number | null }) {
     const supabase = createClient();
+    let oldNom: string | null = null;
+    if (updates.nom !== undefined) {
+      const { data: existing } = await supabase.from("classes").select("nom").eq("id", id);
+      if (existing && existing.length > 0) {
+        oldNom = cleanEtablissementTag(existing[0].nom);
+      }
+    }
     const payload: any = { ...updates };
     if (updates.nom !== undefined) {
       payload.nom = attachEtablissementTag(updates.nom, updates.etablissement_id);
@@ -354,15 +361,50 @@ export const SupabaseService = {
       .select()
       .single();
     if (error) throw error;
+    const newNom = cleanEtablissementTag(data.nom);
+    if (updates.nom !== undefined) {
+      await supabase.from("groupes_tp").update({ classe_nom: newNom }).eq("classe_id", id);
+      if (oldNom && oldNom !== newNom) {
+        await supabase.from("groupes_tp").update({ classe_nom: newNom }).eq("classe_nom", oldNom);
+        const { data: students } = await supabase.from("profiles").select("id, specialite").eq("role", "Etudiant");
+        for (const s of students || []) {
+          if (cleanEtablissementTag(s.specialite) === oldNom) {
+            const etabId = extractEtablissementTag(s.specialite) || updates.etablissement_id;
+            await supabase
+              .from("profiles")
+              .update({ specialite: attachEtablissementTag(newNom, etabId) })
+              .eq("id", s.id);
+          }
+        }
+      }
+    }
     return {
       ...data,
       etablissement_id: updates.etablissement_id || extractEtablissementTag(data.nom) || 1,
-      nom: cleanEtablissementTag(data.nom),
+      nom: newNom,
     };
   },
 
   async deleteClasse(id: number) {
     const supabase = createClient();
+    const { data: existing } = await supabase.from("classes").select("nom").eq("id", id);
+    const oldNom = existing && existing.length > 0 ? cleanEtablissementTag(existing[0].nom) : null;
+
+    await supabase.from("groupes_tp").delete().eq("classe_id", id);
+    if (oldNom) {
+      await supabase.from("groupes_tp").delete().eq("classe_nom", oldNom);
+      const { data: students } = await supabase.from("profiles").select("id, specialite").eq("role", "Etudiant");
+      for (const s of students || []) {
+        if (cleanEtablissementTag(s.specialite) === oldNom) {
+          const etabId = extractEtablissementTag(s.specialite);
+          await supabase
+            .from("profiles")
+            .update({ specialite: attachEtablissementTag("", etabId) })
+            .eq("id", s.id);
+        }
+      }
+    }
+
     const { error } = await supabase.from("classes").delete().eq("id", id);
     if (error) throw error;
   },
