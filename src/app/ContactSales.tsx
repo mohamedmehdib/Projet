@@ -150,6 +150,7 @@ export default function ContactSales() {
                     id="phone"
                     name="phone"
                     type="number"
+                    min="0"
                     inputMode="numeric"
                     value={formData.phone}
                     onChange={handleChange}

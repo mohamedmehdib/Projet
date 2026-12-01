@@ -358,10 +358,10 @@ export const SupabaseService = {
       .from("classes")
       .update(payload)
       .eq("id", id)
-      .select()
-      .single();
+      .select();
     if (error) throw error;
-    const newNom = cleanEtablissementTag(data.nom);
+    const updatedRow = data && data.length > 0 ? data[0] : { id, ...payload };
+    const newNom = cleanEtablissementTag(updatedRow.nom || updates.nom || "");
     if (updates.nom !== undefined) {
       await supabase.from("groupes_tp").update({ classe_nom: newNom }).eq("classe_id", id);
       if (oldNom && oldNom !== newNom) {
@@ -379,8 +379,8 @@ export const SupabaseService = {
       }
     }
     return {
-      ...data,
-      etablissement_id: updates.etablissement_id || extractEtablissementTag(data.nom) || 1,
+      ...updatedRow,
+      etablissement_id: updates.etablissement_id || extractEtablissementTag(updatedRow.nom) || 1,
       nom: newNom,
     };
   },
@@ -452,13 +452,13 @@ export const SupabaseService = {
       .from("salles")
       .update(payload)
       .eq("id", id)
-      .select()
-      .single();
+      .select();
     if (error) throw error;
+    const updatedRow = data && data.length > 0 ? data[0] : { id, ...payload };
     return {
-      ...data,
-      etablissement_id: updates.etablissement_id || extractEtablissementTag(data.numero) || 1,
-      numero: cleanEtablissementTag(data.numero),
+      ...updatedRow,
+      etablissement_id: updates.etablissement_id || extractEtablissementTag(updatedRow.numero) || 1,
+      numero: cleanEtablissementTag(updatedRow.numero || updates.numero || ""),
     };
   },
 
@@ -530,10 +530,9 @@ export const SupabaseService = {
       .from("seances")
       .update(updates)
       .eq("id", id)
-      .select()
-      .single();
+      .select();
     if (error) throw error;
-    return data;
+    return data && data.length > 0 ? data[0] : { id, ...updates };
   },
 
   async deleteSeance(id: number) {
@@ -567,14 +566,43 @@ export const SupabaseService = {
   },
 
   // ===================== ABSENCES =====================
-  async getAbsences() {
+  async getAbsences(etablissementId?: number | null) {
     const supabase = createClient();
     const { data, error } = await supabase
       .from("absences")
-      .select("*, seances(*, matieres(*)), profiles(*)")
+      .select("*, seances(*, matieres(*), classes(id, nom)), profiles(*)")
       .order("date", { ascending: false });
     if (error) throw error;
-    return data;
+    const all = (data || []).map((a: any) => {
+      const profEtab = a.profiles?.specialite ? extractEtablissementTag(a.profiles.specialite) : null;
+      const classEtab = a.seances?.classes?.nom ? extractEtablissementTag(a.seances.classes.nom) : null;
+      const etabId = profEtab || classEtab || 1;
+      return {
+        ...a,
+        etablissement_id: etabId,
+        profiles: a.profiles
+          ? {
+              ...a.profiles,
+              specialite: cleanEtablissementTag(a.profiles.specialite),
+            }
+          : null,
+        seances: a.seances
+          ? {
+              ...a.seances,
+              classes: a.seances.classes
+                ? {
+                    ...a.seances.classes,
+                    nom: cleanEtablissementTag(a.seances.classes.nom),
+                  }
+                : null,
+            }
+          : null,
+      };
+    });
+    if (etablissementId) {
+      return all.filter((a: any) => a.etablissement_id === etablissementId);
+    }
+    return all;
   },
 
   async createAbsence(item: {
@@ -596,10 +624,9 @@ export const SupabaseService = {
       .from("absences")
       .update(updates)
       .eq("id", id)
-      .select()
-      .single();
+      .select();
     if (error) throw error;
-    return data;
+    return data && data.length > 0 ? data[0] : { id, ...updates };
   },
 
   async deleteAbsence(id: number) {
@@ -764,11 +791,19 @@ export const SupabaseService = {
   },
 
   // ===================== NOTES =====================
-  async getNotes() {
+  async getNotes(etablissementId?: number | null) {
     const supabase = createClient();
     const { data, error } = await supabase.from("notes").select("*").order("created_at", { ascending: false });
     if (error) throw error;
-    return data;
+    const all = (data || []).map((n: any) => ({
+      ...n,
+      etablissement_id: extractEtablissementTag(n.semestre) || 1,
+      semestre: cleanEtablissementTag(n.semestre) || "S1",
+    }));
+    if (etablissementId) {
+      return all.filter((n: any) => n.etablissement_id === etablissementId);
+    }
+    return all;
   },
 
   async createNote(item: {
@@ -779,11 +814,25 @@ export const SupabaseService = {
     note: number;
     coefficient?: number;
     semestre?: string;
+    etablissement_id?: number | null;
   }) {
     const supabase = createClient();
-    const { data, error } = await supabase.from("notes").insert([item]).select().single();
+    const payload = {
+      etudiant_id: item.etudiant_id,
+      etudiant_nom: item.etudiant_nom,
+      matricule: item.matricule,
+      matiere: item.matiere,
+      note: item.note,
+      coefficient: item.coefficient,
+      semestre: attachEtablissementTag(item.semestre || "S1", item.etablissement_id),
+    };
+    const { data, error } = await supabase.from("notes").insert([payload]).select().single();
     if (error) throw error;
-    return data;
+    return {
+      ...data,
+      etablissement_id: item.etablissement_id || 1,
+      semestre: cleanEtablissementTag(data.semestre) || "S1",
+    };
   },
 
   async deleteNote(id: number) {

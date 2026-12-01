@@ -50,9 +50,10 @@ const MOCK_NOTES = [
 export default function RoleSecretaire({
   currentUser, activeTab, onUpdateUser,
 }: RoleSecretaireProps) {
-  const [notes, setNotes] = useState(MOCK_NOTES);
+  const [notes, setNotes] = useState<any[]>([]);
   const [studentAbsences, setStudentAbsences] = useState<Absence[]>([]);
   const [timetableData, setTimetableData] = useState<SeanceView[]>([]);
+  const [activeClasse, setActiveClasse] = useState<Classe>(CURRENT_CLASSE);
   const [loadingData, setLoadingData] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
   const [deletingId, setDeletingId] = useState<number | null>(null);
@@ -63,11 +64,24 @@ export default function RoleSecretaire({
     async function loadData() {
       try {
         setLoadingData(true);
-        const [sessions, absencesDb, notesDb] = await Promise.all([
-          fetchLiveTimetable(12),
-          SupabaseService.getAbsences().catch(() => []),
-          SupabaseService.getNotes().catch(() => []),
+        const userEtabId = currentUser.etablissementId || 1;
+        const [classesDb, absencesDb, notesDb] = await Promise.all([
+          SupabaseService.getClasses(userEtabId).catch(() => []),
+          SupabaseService.getAbsences(userEtabId).catch(() => []),
+          SupabaseService.getNotes(userEtabId).catch(() => []),
         ]);
+        const targetClasse = classesDb && classesDb.length > 0 ? classesDb[0] : null;
+        if (targetClasse) {
+          setActiveClasse({
+            id: targetClasse.id,
+            nom: targetClasse.nom,
+            niveau: targetClasse.niveau,
+            effectif: targetClasse.effectif,
+          });
+        }
+        const sessions = targetClasse?.id
+          ? await fetchLiveTimetable(targetClasse.id).catch(() => [])
+          : [];
         setTimetableData(sessions);
         if (absencesDb && absencesDb.length > 0) {
           setStudentAbsences(
@@ -80,6 +94,8 @@ export default function RoleSecretaire({
               seanceId: a.seance_id,
             }))
           );
+        } else {
+          setStudentAbsences([]);
         }
         if (notesDb && notesDb.length > 0) {
           setNotes(
@@ -93,6 +109,8 @@ export default function RoleSecretaire({
               semestre: n.semestre || "S1",
             }))
           );
+        } else {
+          setNotes(userEtabId === 1 ? MOCK_NOTES : []);
         }
       } catch (err) {
         console.error("Error loading secretaire data:", err);
@@ -124,9 +142,16 @@ export default function RoleSecretaire({
   const [noteCoefficient, setNoteCoefficient] = useState("");
   const [noteSemestre, setNoteSemestre] = useState("S1");
 
-  const handleUpdateProfile = (e: React.FormEvent) => {
+  const handleUpdateProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     const updated: User = { ...currentUser, nom, prenom, email, motDePasse, bureau, photo };
+    try {
+      if (typeof currentUser.id === "string") {
+        await SupabaseService.updateProfile(currentUser.id, { nom, prenom, bureau, photo });
+      }
+    } catch (err) {
+      console.warn("Could not sync profile:", err);
+    }
     onUpdateUser(updated);
     setFormSuccess("Toutes les informations ont été mises à jour avec succès !");
     setTimeout(() => setFormSuccess(null), 4000);
@@ -168,6 +193,7 @@ export default function RoleSecretaire({
         setPasswordError("Le coefficient doit être un entier positif (au moins 1).");
         return;
       }
+      const userEtabId = currentUser.etablissementId || 1;
       const created = await SupabaseService.createNote({
         etudiant_nom: noteEtudiant.trim(),
         matricule: noteMatricule.trim(),
@@ -175,6 +201,7 @@ export default function RoleSecretaire({
         note: val,
         coefficient: coef,
         semestre: noteSemestre,
+        etablissement_id: userEtabId,
       }).catch(() => ({
         id: Date.now(),
         etudiant_nom: noteEtudiant,
@@ -443,7 +470,7 @@ export default function RoleSecretaire({
               </div>
               <div>
                 <span className="text-sm font-extrabold text-secondary block">
-                  Emploi du Temps · {CURRENT_CLASSE.nom} ({CURRENT_CLASSE.niveau})
+                  Emploi du Temps · {activeClasse.nom} ({activeClasse.niveau})
                 </span>
                 <span className="text-[11px] text-secondary/55 font-medium">
                   {CURRENT_EMPLOI.semestre} · Année Universitaire {CURRENT_EMPLOI.anneeUniversitaire}
@@ -454,7 +481,7 @@ export default function RoleSecretaire({
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <div className="px-3 py-1 rounded-xl bg-secondary/5 border border-secondary/15 text-secondary/80 flex items-center gap-1.5">
                 <BookOpen className="w-3.5 h-3.5 text-accent" />
-                <span>Effectif: <strong>{CURRENT_CLASSE.effectif}</strong></span>
+                <span>Effectif: <strong>{activeClasse.effectif}</strong></span>
               </div>
               <div className="px-3 py-1 rounded-xl bg-secondary/5 border border-secondary/15 text-secondary/80 flex items-center gap-1.5">
                 <School className="w-3.5 h-3.5 text-purple-400" />

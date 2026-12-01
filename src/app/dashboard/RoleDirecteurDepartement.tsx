@@ -61,12 +61,13 @@ export default function RoleDirecteurDepartement({
       try {
         setLoadingData(true);
         const userEtabId = currentUser.etablissementId || 1;
-        const [sessions, profiles, classes, dbOffres] = await Promise.all([
-          fetchLiveTimetable(12),
+        const [profiles, classes, dbOffres] = await Promise.all([
           SupabaseService.getProfiles().catch(() => []),
           SupabaseService.getClasses(userEtabId).catch(() => []),
           SupabaseService.getOffresEnseignement().catch(() => []),
         ]);
+        const targetClasseId = classes && classes.length > 0 ? classes[0].id : undefined;
+        const sessions = targetClasseId ? await fetchLiveTimetable(targetClasseId).catch(() => []) : [];
         setTimetableData(sessions);
         setClassesList(classes);
         if (dbOffres && dbOffres.length > 0) {
@@ -83,15 +84,19 @@ export default function RoleDirecteurDepartement({
         if (profiles) {
           const etudiants = profiles.filter((p: any) => p.role === "Etudiant" && (p.etablissement_id === userEtabId || !userEtabId));
           setInscritsList(
-            etudiants.map((e: any, index: number) => ({
-              id: e.id || index + 1,
-              nom: e.nom,
-              prenom: e.prenom,
-              matricule: e.matricule || `ETU-2026-${1000 + index}`,
-              classe: "DSI3.3",
-              niveau: "Licence 3",
-              statut: "Inscrit",
-            }))
+            etudiants.map((e: any, index: number) => {
+              const studentClassName = e.specialite || "Non assignée";
+              const matchedClasse = (classes || []).find((c: any) => c.nom === studentClassName);
+              return {
+                id: e.id || index + 1,
+                nom: e.nom,
+                prenom: e.prenom,
+                matricule: e.matricule || `ETU-2026-${1000 + index}`,
+                classe: studentClassName,
+                niveau: matchedClasse?.niveau || "—",
+                statut: "Inscrit",
+              };
+            })
           );
         }
       } catch (err) {
@@ -161,7 +166,7 @@ export default function RoleDirecteurDepartement({
 
       {/* ================= TAB: EMPLOI DU TEMPS ================= */}
       {activeTab === "emplois" && (
-        <TimetableManager />
+        <TimetableManager etablissementId={currentUser.etablissementId || 1} />
       )}
 
       {/* ================= TAB: MON PROFIL ================= */}

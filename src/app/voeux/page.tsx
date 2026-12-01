@@ -128,15 +128,17 @@ export default function RoleVoeux({ currentUser: initialUser }: { currentUser?: 
 
   const handleAddVoeuMatiere = () => {
     setVoeuMatiereError(null);
-    if (!voeuMatiereForm.typeSeance || voeuMatiereForm.volumeHoraire == null || voeuMatiereForm.volumeHoraire <= 0) {
-      setVoeuMatiereError("Veuillez remplir tous les champs correctement.");
+    const prio = Number(voeuMatiereForm.priorite);
+    const vol = Number(voeuMatiereForm.volumeHoraire);
+    if (!voeuMatiereForm.typeSeance || isNaN(prio) || prio < 1 || isNaN(vol) || vol <= 0) {
+      setVoeuMatiereError("Veuillez saisir une priorité (>= 1) et un volume horaire strictement positif.");
       return;
     }
     const newVoeu: VoeuMatiere = {
       id: Date.now(),
-      priorite: Number(voeuMatiereForm.priorite) || 1,
+      priorite: prio,
       typeSeance: voeuMatiereForm.typeSeance,
-      volumeHoraire: Number(voeuMatiereForm.volumeHoraire),
+      volumeHoraire: vol,
     };
     setVoeuxMatiere((prev) => [...prev, newVoeu]);
     setVoeuMatiereForm({ priorite: prevPriorite + 1, typeSeance: "COURS", volumeHoraire: 0 });
@@ -259,8 +261,8 @@ export default function RoleVoeux({ currentUser: initialUser }: { currentUser?: 
               <span className="text-base font-extrabold tracking-tight text-secondary leading-none">
                 Uni<span className="text-accent">Plan</span>
               </span>
-              <span className="text-[9px] font-bold tracking-widest text-secondary/50 uppercase leading-tight mt-0.5">
-                ISET Sousse
+              <span className="text-[9px] font-bold tracking-widest text-secondary/50 uppercase leading-tight mt-0.5 truncate max-w-[130px]">
+                {currentUser.etablissementNom || "ISET Sousse"}
               </span>
             </Link>
             <button

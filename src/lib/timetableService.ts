@@ -1,4 +1,5 @@
 import { createClient } from "@/lib/supabase/client";
+import { cleanEtablissementTag } from "@/lib/supabaseDb";
 
 export interface SeanceView {
   id: number;
@@ -95,14 +96,17 @@ export async function fetchLiveTimetable(filter?: number | TimetableFilter): Pro
       ? `${item.profiles.prenom} ${item.profiles.nom}`.trim()
       : "Non assigné";
 
+    const cleanSalle = cleanEtablissementTag(item.salles?.numero) || "Salle";
+    const cleanClasse = cleanEtablissementTag(item.classes?.nom);
+
     return {
       id: item.id,
       jour: formatJour(item.jour),
       timeSlot: matchTimeSlot(item.heure_debut, item.heure_fin),
       matiere: item.matieres?.intitule || "Matière",
       enseignant: enseignantNom,
-      salle: item.salles?.numero || "Salle",
-      groupe: item.classes?.nom ? `${item.classes.nom} ( T )` : "Groupe",
+      salle: cleanSalle,
+      groupe: cleanClasse ? `${cleanClasse} ( T )` : "Groupe",
       type: item.type,
       classeId: item.classe_id,
       enseignantId: item.enseignant_id,

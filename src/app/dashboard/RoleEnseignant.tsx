@@ -65,12 +65,17 @@ export default function RoleEnseignant({
       try {
         setLoadingData(true);
         const userEtabId = currentUser.etablissementId || 1;
-        const [sessions, absencesDb, classesDb, profilesDb] = await Promise.all([
-          fetchLiveTimetable(12),
-          SupabaseService.getAbsences().catch(() => []),
+        const [absencesDb, classesDb, profilesDb] = await Promise.all([
+          SupabaseService.getAbsences(userEtabId).catch(() => []),
           SupabaseService.getClasses(userEtabId).catch(() => []),
           SupabaseService.getProfiles().catch(() => []),
         ]);
+        const sessions =
+          typeof currentUser.id === "string"
+            ? await fetchLiveTimetable({ enseignantId: currentUser.id }).catch(() => [])
+            : classesDb && classesDb.length > 0
+            ? await fetchLiveTimetable(classesDb[0].id).catch(() => [])
+            : [];
         setTimetableData(sessions);
 
         const fetchedClasses = classesDb || [];

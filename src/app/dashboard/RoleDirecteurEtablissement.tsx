@@ -121,7 +121,7 @@ export default function RoleDirecteurEtablissement({
   const [editingGroupe, setEditingGroupe] = useState<any | null>(null);
   const [editGroupeNom, setEditGroupeNom] = useState("");
   const [editGroupeCapacite, setEditGroupeCapacite] = useState("");
-  const [editGroupeClasse, setEditGroupeClasse] = useState("DSI3.3");
+  const [editGroupeClasse, setEditGroupeClasse] = useState("");
 
   // New user form state
   const [newUserNom, setNewUserNom] = useState("");
@@ -252,7 +252,7 @@ export default function RoleDirecteurEtablissement({
           id: g.id,
           nom: g.nom,
           capacite: g.capacite,
-          classe: g.classe_nom || "DSI3.3",
+          classe: g.classe_nom || "",
         }))
       );
       setInscriptionsList(
@@ -1217,7 +1217,7 @@ export default function RoleDirecteurEtablissement({
     setEditingGroupe(groupe);
     setEditGroupeNom(groupe.nom || "");
     setEditGroupeCapacite(groupe.capacite ? String(groupe.capacite) : "");
-    setEditGroupeClasse(groupe.classe || "DSI3.3");
+    setEditGroupeClasse(groupe.classe || "");
   };
 
   const handleSaveEditGroupe = async (e: React.FormEvent) => {

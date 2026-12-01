@@ -72,6 +72,7 @@ export default function RoleEtudiant({
 }: RoleEtudiantProps) {
   const [timetableData, setTimetableData] = useState<SeanceView[]>([]);
   const [studentAbsences, setStudentAbsences] = useState<Absence[]>([]);
+  const [studentClasse, setStudentClasse] = useState<{ id: number; nom: string; niveau: string; effectif: number } | null>(null);
   const [loadingData, setLoadingData] = useState(true);
   const [formSuccess, setFormSuccess] = useState<string | null>(null);
   const [passwordError, setPasswordError] = useState<string | null>(null);
@@ -81,14 +82,25 @@ export default function RoleEtudiant({
     async function loadDbData() {
       try {
         setLoadingData(true);
-        const [sessions, absences] = await Promise.all([
-          fetchLiveTimetable(12),
-          SupabaseService.getAbsences().catch(() => []),
+        const userEtabId = currentUser.etablissementId || 1;
+        const [classes, absences] = await Promise.all([
+          SupabaseService.getClasses(userEtabId).catch(() => []),
+          SupabaseService.getAbsences(userEtabId).catch(() => []),
         ]);
+        const matchedClasse =
+          (classes || []).find((c: any) => c.nom === currentUser.specialite) || null;
+        setStudentClasse(matchedClasse);
+        const sessions = matchedClasse?.id
+          ? await fetchLiveTimetable(matchedClasse.id).catch(() => [])
+          : [];
         setTimetableData(sessions);
         if (absences && absences.length > 0) {
+          const filteredAbsences =
+            typeof currentUser.id === "string"
+              ? absences.filter((a: any) => a.etudiant_id === currentUser.id)
+              : absences;
           setStudentAbsences(
-            absences.map((a: any) => ({
+            filteredAbsences.map((a: any) => ({
               id: a.id,
               date: a.date,
               motif: a.motif || "Absence signalée",
@@ -97,6 +109,8 @@ export default function RoleEtudiant({
               seanceId: a.seance_id,
             }))
           );
+        } else {
+          setStudentAbsences([]);
         }
       } catch (err) {
         console.error("Error loading student data from Supabase:", err);
@@ -194,7 +208,7 @@ export default function RoleEtudiant({
               </div>
               <div>
                 <span className="text-sm font-extrabold text-secondary block">
-                  Emploi du Temps · {MOCK_CURRENT_CLASSE.nom} ({MOCK_CURRENT_CLASSE.niveau})
+                  Emploi du Temps · {studentClasse ? `${studentClasse.nom} (${studentClasse.niveau})` : (currentUser.specialite || "Aucune classe assignée")}
                 </span>
                 <span className="text-[11px] text-secondary/55 font-medium">
                   {CURRENT_EMPLOI.semestre} · Année Universitaire {CURRENT_EMPLOI.anneeUniversitaire}
@@ -206,7 +220,7 @@ export default function RoleEtudiant({
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <div className="px-3 py-1 rounded-xl bg-secondary/5 border border-secondary/15 text-secondary/80 flex items-center gap-1.5">
                 <BookOpen className="w-3.5 h-3.5 text-accent" />
-                <span>Effectif: <strong>{MOCK_CURRENT_CLASSE.effectif}</strong></span>
+                <span>Effectif: <strong>{studentClasse ? studentClasse.effectif : "—"}</strong></span>
               </div>
               <div className="px-3 py-1 rounded-xl bg-secondary/5 border border-secondary/15 text-secondary/80 flex items-center gap-1.5">
                 <School className="w-3.5 h-3.5 text-purple-400" />
@@ -588,7 +602,7 @@ export default function RoleEtudiant({
                 </div>
 
                 <div className="w-full pt-3 border-t border-secondary/15 flex items-center justify-center text-[11px] text-secondary/70">
-                  <span>Classe: <strong>DSI3.3</strong></span>
+                  <span>Classe: <strong>{currentUser.specialite || "Non assignée"}</strong></span>
                 </div>
               </div>
             </div>
