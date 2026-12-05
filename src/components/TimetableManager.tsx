@@ -71,6 +71,7 @@ export default function TimetableManager({
   const [classesList, setClassesList] = useState<any[]>([]);
   const [sallesList, setSallesList] = useState<any[]>([]);
   const [matieresList, setMatieresList] = useState<any[]>([]);
+  const [enseignantMatieresMap, setEnseignantMatieresMap] = useState<Record<string, number[]>>({});
   const [teachersList, setTeachersList] = useState<any[]>([]);
   const [allSeances, setAllSeances] = useState<FullSeanceRecord[]>([]);
 
@@ -114,10 +115,11 @@ export default function TimetableManager({
   const loadAllData = async () => {
     try {
       setLoading(true);
-      const [classes, salles, matieres, profiles, seances] = await Promise.all([
+      const [classes, salles, matieres, ensMatieres, profiles, seances] = await Promise.all([
         SupabaseService.getClasses(etablissementId).catch(() => []),
         SupabaseService.getSalles(etablissementId).catch(() => []),
-        SupabaseService.getMatieres().catch(() => []),
+        SupabaseService.getMatieres(etablissementId).catch(() => []),
+        SupabaseService.getEnseignantMatieres().catch(() => []),
         SupabaseService.getProfiles().catch(() => []),
         SupabaseService.getSeances().catch(() => []),
       ]);
@@ -152,6 +154,13 @@ export default function TimetableManager({
       setClassesList(formattedClasses);
       setSallesList(formattedSalles);
       setMatieresList(matieres || []);
+      const emMap: Record<string, number[]> = {};
+      for (const row of ensMatieres || []) {
+        if (!row.enseignant_id || !row.matiere_id) continue;
+        if (!emMap[row.enseignant_id]) emMap[row.enseignant_id] = [];
+        emMap[row.enseignant_id].push(Number(row.matiere_id));
+      }
+      setEnseignantMatieresMap(emMap);
       setTeachersList(teachers);
       setAllSeances(seances || []);
 
@@ -227,6 +236,8 @@ export default function TimetableManager({
           groupe: item.classes?.nom || "Groupe",
           type: item.type,
           colorVariant: item.color_variant,
+          statut: ((item as any).statut || "en_attente") as "en_attente" | "acceptee" | "refusee",
+          motifRefus: ((item as any).motif_refus || null) as string | null,
           raw: item,
         };
       });
@@ -256,17 +267,60 @@ export default function TimetableManager({
     });
   }, [isModalOpen, modalForm, editingSeanceId, allSeances, sallesList, classesList, teachersList]);
 
+  const getFilteredMatieresForTeacher = (enseignantId: string) => {
+    if (!enseignantId) return matieresList;
+    const assignedIds = enseignantMatieresMap[enseignantId] || [];
+    return matieresList.filter((m) => assignedIds.includes(m.id));
+  };
+
+  const getAllowedTypesForSalle = (salleId: number): SeanceType[] => {
+    const salle = sallesList.find((s) => s.id === salleId);
+    if (!salle) return ["COURS", "TD", "TP"];
+    return salle.type === "TP" ? ["TP"] : ["COURS", "TD"];
+  };
+
+  const getAllowedTypesForMatiere = (matiereId: number): SeanceType[] => {
+    const mat = matieresList.find((m) => m.id === matiereId);
+    if (!mat) return ["COURS", "TD", "TP"];
+    const types: SeanceType[] = [];
+    if (mat.has_cours ?? true) {
+      types.push("COURS", "TD");
+    }
+    if (mat.has_tp) {
+      types.push("TP");
+    }
+    return types;
+  };
+
+  const getAllowedTypes = (salleId: number, matiereId: number): SeanceType[] => {
+    const bySalle = getAllowedTypesForSalle(salleId);
+    const byMatiere = getAllowedTypesForMatiere(matiereId);
+    return bySalle.filter((t) => byMatiere.includes(t));
+  };
+
   // Open modal for creating a new session (optionally in a clicked slot)
   const handleOpenAddModal = (defaultJour?: string, defaultSlot?: string) => {
     setEditingSeanceId(null);
+    const defaultTeacherId = viewMode === "enseignant" ? selectedEnseignantId : (teachersList[0]?.id || "");
+    const allowedMatieres = getFilteredMatieresForTeacher(defaultTeacherId);
+    const defaultMatId = allowedMatieres[0]?.id ?? 0;
+    let defaultSalleId = viewMode === "salle" ? selectedSalleId : (sallesList[0]?.id || 0);
+    let allowedTypes = getAllowedTypes(defaultSalleId, defaultMatId);
+    if (allowedTypes.length === 0 && defaultMatId) {
+      const compatibleSalle = sallesList.find((s) => getAllowedTypes(s.id, defaultMatId).length > 0);
+      if (compatibleSalle) {
+        defaultSalleId = compatibleSalle.id;
+        allowedTypes = getAllowedTypes(defaultSalleId, defaultMatId);
+      }
+    }
     setModalForm({
       jour: defaultJour || "Lundi",
       timeSlot: defaultSlot || TIME_SLOTS[0].timeLabel,
       classeId: selectedClasseId || (classesList[0]?.id ?? 0),
-      matiereId: matieresList[0]?.id ?? 0,
-      type: "COURS",
-      enseignantId: viewMode === "enseignant" ? selectedEnseignantId : (teachersList[0]?.id || ""),
-      salleId: viewMode === "salle" ? selectedSalleId : (sallesList[0]?.id || 0),
+      matiereId: defaultMatId,
+      type: allowedTypes[0] || getAllowedTypesForMatiere(defaultMatId)[0] || "COURS",
+      enseignantId: defaultTeacherId,
+      salleId: defaultSalleId,
     });
     setIsModalOpen(true);
   };
@@ -295,6 +349,23 @@ export default function TimetableManager({
       return;
     }
 
+    if (!modalForm.matiereId) {
+      alert("Veuillez sélectionner une matière assignée à cet enseignant.");
+      return;
+    }
+
+    const allowedByMatiere = getAllowedTypesForMatiere(modalForm.matiereId);
+    if (!allowedByMatiere.includes(modalForm.type)) {
+      alert(`La matière sélectionnée n'autorise pas le type de séance "${modalForm.type}".`);
+      return;
+    }
+
+    const allowedTypes = getAllowedTypesForSalle(modalForm.salleId);
+    if (!allowedTypes.includes(modalForm.type)) {
+      alert(`Ce type de séance (${modalForm.type}) n'est pas compatible avec la salle sélectionnée.`);
+      return;
+    }
+
     if (modalConflictReport.hasConflict) {
       alert("Veuillez résoudre les conflits avant d'enregistrer.");
       return;
@@ -315,6 +386,8 @@ export default function TimetableManager({
         classe_id: Number(modalForm.classeId),
         salle_id: modalForm.salleId ? Number(modalForm.salleId) : null,
         enseignant_id: modalForm.enseignantId || null,
+        statut: "en_attente" as const,
+        motif_refus: null,
       };
 
       if (editingSeanceId) {
@@ -731,24 +804,49 @@ export default function TimetableManager({
                               </div>
 
                               {/* Footer Badges */}
-                              <div className="flex items-center justify-between mt-1 pt-1 border-t border-secondary/10">
-                                <span
-                                  className={`inline-flex items-center px-1.5 py-0.5 rounded text-[9.5px] font-bold tracking-wider uppercase border ${
-                                    session.type === "TP"
-                                      ? "bg-purple-500/15 text-purple-600 dark:text-purple-300 border-purple-500/25"
-                                      : session.type === "TD"
-                                      ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 border-emerald-500/25"
-                                      : "bg-blue-500/15 text-blue-600 dark:text-blue-300 border-blue-500/25"
-                                  }`}
-                                >
-                                  {session.type}
-                                </span>
+                              <div className="flex items-center justify-between gap-1 mt-1 pt-1 border-t border-secondary/10">
+                                <div className="flex items-center gap-1">
+                                  <span
+                                    className={`inline-flex items-center px-1.5 py-0.5 rounded text-[9.5px] font-bold tracking-wider uppercase border ${
+                                      session.type === "TP"
+                                        ? "bg-purple-500/15 text-purple-600 dark:text-purple-300 border-purple-500/25"
+                                        : session.type === "TD"
+                                        ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 border-emerald-500/25"
+                                        : "bg-blue-500/15 text-blue-600 dark:text-blue-300 border-blue-500/25"
+                                    }`}
+                                  >
+                                    {session.type}
+                                  </span>
+                                  <span
+                                    className={`inline-flex items-center px-1.5 py-0.5 rounded text-[9px] font-bold border ${
+                                      session.statut === "acceptee"
+                                        ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/25"
+                                        : session.statut === "refusee"
+                                        ? "bg-rose-500/10 text-rose-600 dark:text-rose-400 border-rose-500/25"
+                                        : "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/25"
+                                    }`}
+                                  >
+                                    {session.statut === "acceptee"
+                                      ? "Acceptée"
+                                      : session.statut === "refusee"
+                                      ? "Refusée"
+                                      : "En attente"}
+                                  </span>
+                                </div>
                                 {viewMode === "classe" && (
                                   <span className="text-[10px] text-secondary/50 font-mono">
                                     {session.groupe}
                                   </span>
                                 )}
                               </div>
+                              {session.statut === "refusee" && session.motifRefus && (
+                                <div
+                                  className="mt-1 px-1.5 py-1 rounded-md bg-rose-500/10 border border-rose-500/20 text-[10px] text-rose-600 dark:text-rose-400 leading-tight"
+                                  title={session.motifRefus}
+                                >
+                                  <span className="font-bold">Motif :</span> {session.motifRefus}
+                                </div>
+                              )}
                             </div>
                           ) : (
                             <div
@@ -865,19 +963,48 @@ export default function TimetableManager({
               {/* Matière */}
               <div>
                 <label className="text-xs font-bold text-secondary/80 block mb-1">Matière</label>
-                <select
-                  value={modalForm.matiereId}
-                  onChange={(e) =>
-                    setModalForm({ ...modalForm, matiereId: Number(e.target.value) })
-                  }
-                  className="w-full px-3 py-2 rounded-xl border border-secondary/20 bg-primary text-secondary text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-accent"
-                >
-                  {matieresList.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      [{m.code}] {m.intitule}
-                    </option>
-                  ))}
-                </select>
+                {(() => {
+                  const availableMatieres = getFilteredMatieresForTeacher(modalForm.enseignantId);
+                  return (
+                    <select
+                      value={modalForm.matiereId}
+                      onChange={(e) => {
+                        const nextMatId = Number(e.target.value);
+                        let nextSalleId = modalForm.salleId;
+                        let allowed = getAllowedTypes(nextSalleId, nextMatId);
+                        if (allowed.length === 0 && nextMatId) {
+                          const compatibleSalle = sallesList.find(
+                            (s) => getAllowedTypes(s.id, nextMatId).length > 0
+                          );
+                          if (compatibleSalle) {
+                            nextSalleId = compatibleSalle.id;
+                            allowed = getAllowedTypes(nextSalleId, nextMatId);
+                          }
+                        }
+                        const nextType = allowed.includes(modalForm.type)
+                          ? modalForm.type
+                          : allowed[0] || modalForm.type;
+                        setModalForm({
+                          ...modalForm,
+                          matiereId: nextMatId,
+                          salleId: nextSalleId,
+                          type: nextType,
+                        });
+                      }}
+                      className="w-full px-3 py-2 rounded-xl border border-secondary/20 bg-primary text-secondary text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-accent"
+                    >
+                      {availableMatieres.length === 0 ? (
+                        <option value={0}>Aucune matière assignée à cet enseignant</option>
+                      ) : (
+                        availableMatieres.map((m) => (
+                          <option key={m.id} value={m.id}>
+                            {m.intitule}
+                          </option>
+                        ))
+                      )}
+                    </select>
+                  );
+                })()}
               </div>
 
               {/* Type de Séance */}
@@ -886,24 +1013,30 @@ export default function TimetableManager({
                   Type de séance
                 </label>
                 <div className="grid grid-cols-3 gap-2">
-                  {(["COURS", "TD", "TP"] as SeanceType[]).map((t) => (
-                    <button
-                      key={t}
-                      type="button"
-                      onClick={() => setModalForm({ ...modalForm, type: t })}
-                      className={`py-2 rounded-xl text-xs font-bold border transition-all ${
-                        modalForm.type === t
-                          ? t === "COURS"
-                            ? "bg-blue-500/20 text-blue-600 border-blue-500/40 shadow-xs"
-                            : t === "TD"
-                            ? "bg-emerald-500/20 text-emerald-600 border-emerald-500/40 shadow-xs"
-                            : "bg-purple-500/20 text-purple-600 border-purple-500/40 shadow-xs"
-                          : "bg-secondary/5 text-secondary/70 border-secondary/15 hover:bg-secondary/10"
-                      }`}
-                    >
-                      {t}
-                    </button>
-                  ))}
+                  {(["COURS", "TD", "TP"] as SeanceType[]).map((t) => {
+                    const allowed = getAllowedTypes(modalForm.salleId, modalForm.matiereId).includes(t);
+                    return (
+                      <button
+                        key={t}
+                        type="button"
+                        disabled={!allowed}
+                        onClick={() => allowed && setModalForm({ ...modalForm, type: t })}
+                        className={`py-2 rounded-xl text-xs font-bold border transition-all ${
+                          !allowed
+                            ? "opacity-40 cursor-not-allowed bg-secondary/5 text-secondary/40 border-secondary/10"
+                            : modalForm.type === t
+                            ? t === "COURS"
+                              ? "bg-blue-500/20 text-blue-600 border-blue-500/40 shadow-xs"
+                              : t === "TD"
+                              ? "bg-emerald-500/20 text-emerald-600 border-emerald-500/40 shadow-xs"
+                              : "bg-purple-500/20 text-purple-600 border-purple-500/40 shadow-xs"
+                            : "bg-secondary/5 text-secondary/70 border-secondary/15 hover:bg-secondary/10"
+                        }`}
+                      >
+                        {t}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -916,9 +1049,23 @@ export default function TimetableManager({
                   <select
                     required
                     value={modalForm.enseignantId}
-                    onChange={(e) =>
-                      setModalForm({ ...modalForm, enseignantId: e.target.value })
-                    }
+                    onChange={(e) => {
+                      const nextEnsId = e.target.value;
+                      const allowed = getFilteredMatieresForTeacher(nextEnsId);
+                      const nextMatId = allowed.some((m) => m.id === modalForm.matiereId)
+                        ? modalForm.matiereId
+                        : (allowed[0]?.id ?? 0);
+                      const allowedTypes = getAllowedTypes(modalForm.salleId, nextMatId);
+                      const nextType = allowedTypes.includes(modalForm.type)
+                        ? modalForm.type
+                        : allowedTypes[0] || modalForm.type;
+                      setModalForm({
+                        ...modalForm,
+                        enseignantId: nextEnsId,
+                        matiereId: nextMatId,
+                        type: nextType,
+                      });
+                    }}
                     className="w-full px-3 py-2 rounded-xl border border-secondary/20 bg-primary text-secondary text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-accent"
                   >
                     <option value="">-- Choisir un enseignant (Obligatoire) --</option>
@@ -933,9 +1080,14 @@ export default function TimetableManager({
                   <label className="text-xs font-bold text-secondary/80 block mb-1">Salle</label>
                   <select
                     value={modalForm.salleId}
-                    onChange={(e) =>
-                      setModalForm({ ...modalForm, salleId: Number(e.target.value) })
-                    }
+                    onChange={(e) => {
+                      const nextSalleId = Number(e.target.value);
+                      const allowed = getAllowedTypes(nextSalleId, modalForm.matiereId);
+                      const nextType = allowed.includes(modalForm.type)
+                        ? modalForm.type
+                        : allowed[0] || modalForm.type;
+                      setModalForm({ ...modalForm, salleId: nextSalleId, type: nextType });
+                    }}
                     className="w-full px-3 py-2 rounded-xl border border-secondary/20 bg-primary text-secondary text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-accent"
                   >
                     <option value={0}>-- Aucune salle --</option>
@@ -988,7 +1140,11 @@ export default function TimetableManager({
                 </button>
                 <button
                   type="submit"
-                  disabled={savingSeance || modalConflictReport.hasConflict}
+                  disabled={
+                    savingSeance ||
+                    modalConflictReport.hasConflict ||
+                    !getAllowedTypes(modalForm.salleId, modalForm.matiereId).includes(modalForm.type)
+                  }
                   className="px-5 py-2 rounded-xl bg-accent text-primary text-xs font-bold hover:brightness-110 active:scale-95 transition-all shadow-md disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
                 >
                   {savingSeance ? (
@@ -1061,7 +1217,6 @@ export default function TimetableManager({
                     {autoRequirements.map((req, idx) => (
                       <tr key={req.matiereId} className="hover:bg-secondary/[0.02]">
                         <td className="py-2.5 px-3 font-semibold text-secondary">
-                          <span className="text-accent font-mono text-[10px] block">{req.code}</span>
                           <span>{req.intitule}</span>
                         </td>
 

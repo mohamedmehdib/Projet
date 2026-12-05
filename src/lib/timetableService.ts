@@ -15,6 +15,8 @@ export interface SeanceView {
   salleId?: number | null;
   matiereId?: number;
   colorVariant?: string;
+  statut?: "en_attente" | "acceptee" | "refusee";
+  motifRefus?: string | null;
   raw?: any;
 }
 
@@ -66,6 +68,8 @@ export async function fetchLiveTimetable(filter?: number | TimetableFilter): Pro
       heure_fin,
       type,
       color_variant,
+      statut,
+      motif_refus,
       matiere_id,
       salle_id,
       classe_id,
@@ -113,6 +117,8 @@ export async function fetchLiveTimetable(filter?: number | TimetableFilter): Pro
       salleId: item.salle_id,
       matiereId: item.matiere_id,
       colorVariant: item.color_variant,
+      statut: item.statut || "en_attente",
+      motifRefus: item.motif_refus || null,
       raw: item,
     };
   });

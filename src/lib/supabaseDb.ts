@@ -9,7 +9,7 @@ export function extractEtablissementTag(str?: string | null): number | null {
 
 export function cleanEtablissementTag(str?: string | null): string {
   if (!str) return "";
-  return str.replace(/\s*\[etab:\d+\]/, "").trim();
+  return str.replace(/\s*\[etab:\d+\]/g, "").trim();
 }
 
 export function attachEtablissementTag(str: string | undefined | null, etabId?: number | null): string {
@@ -80,44 +80,7 @@ export const SupabaseService = {
     const cleanEmail = item.email.trim().toLowerCase();
     const taggedSpecialite = attachEtablissementTag(item.specialite, item.etablissement_id);
 
-    // 1. PRIMARY: Standard Supabase Auth signUp creates fully valid auth.users + auth.identities
-    try {
-      const { data: authData, error: authErr } = await supabase.auth.signUp({
-        email: cleanEmail,
-        password: item.password || "UniPlan2026!",
-        options: {
-          data: {
-            nom: item.nom.trim(),
-            prenom: item.prenom.trim(),
-            role: item.role,
-            matricule: item.matricule || null,
-            grade: item.grade || null,
-            specialite: taggedSpecialite || null,
-            bureau: item.bureau || null,
-          },
-        },
-      });
-
-      if (!authErr && authData?.user) {
-        return {
-          id: authData.user.id,
-          nom: item.nom.trim(),
-          prenom: item.prenom.trim(),
-          email: cleanEmail,
-          role: item.role,
-        };
-      }
-
-      if (authErr && (authErr.message.includes("already registered") || authErr.message.includes("already exists"))) {
-        throw new Error("Cet utilisateur existe déjà.");
-      }
-    } catch (e: any) {
-      if (e?.message && (e.message.includes("existe déjà") || e.message.includes("already exists") || e.message.includes("already registered"))) {
-        throw e;
-      }
-    }
-
-    // 2. FALLBACK: RPC function (if available and handles identities)
+    // 1. PRIMARY: RPC create_new_user creates an already-verified user in auth.users + auth.identities + public.profiles without sending a verification email
     try {
       const { data: rpcData, error: rpcErr } = await supabase.rpc("create_new_user", {
         p_email: cleanEmail,
@@ -139,12 +102,13 @@ export const SupabaseService = {
         throw new Error(rpcErr.message);
       }
     } catch (e: any) {
-      if (e?.message && (e.message.includes("existe déjà") || e.message.includes("already exists"))) {
+      if (e?.message && (e.message.includes("existe déjà") || e.message.includes("already exists") || e.message.includes("already registered"))) {
         throw e;
       }
+      throw e;
     }
 
-    // 3. Last fallback: direct insert into public.profiles
+    // 2. Last fallback: direct insert into public.profiles
     const id = typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : `usr-${Date.now()}`;
     const { data, error } = await supabase
       .from("profiles")
@@ -176,6 +140,13 @@ export const SupabaseService = {
 
   async deleteUser(id: string) {
     const supabase = createClient();
+    const { error: rpcErr } = await supabase.rpc("delete_user_account", { p_user_id: id });
+    if (!rpcErr) return;
+
+    if (rpcErr.message && !rpcErr.message.includes("function") && !rpcErr.message.includes("does not exist")) {
+      throw new Error(rpcErr.message);
+    }
+
     const { error } = await supabase.from("profiles").delete().eq("id", id);
     if (error) throw error;
   },
@@ -468,19 +439,222 @@ export const SupabaseService = {
     if (error) throw error;
   },
 
-  // ===================== MATIÈRES =====================
-  async getMatieres() {
+  // ===================== BUREAUX =====================
+  async getBureaux(etablissementId?: number | null) {
     const supabase = createClient();
-    const { data, error } = await supabase.from("matieres").select("*").order("intitule");
+    let query = supabase.from("bureaux").select("*").order("numero");
+    if (etablissementId) {
+      query = query.eq("etablissement_id", etablissementId);
+    }
+    const { data, error } = await query;
+    if (error) throw error;
+    return data || [];
+  },
+
+  async createBureau(item: { numero: string; capacite?: number; etablissement_id?: number | null }) {
+    const supabase = createClient();
+    const payload = {
+      numero: item.numero.trim(),
+      capacite: item.capacite ?? 1,
+      etablissement_id: item.etablissement_id || 1,
+    };
+    const { data, error } = await supabase.from("bureaux").insert([payload]).select().single();
     if (error) throw error;
     return data;
   },
 
-  async createMatiere(item: { code: string; intitule: string }) {
+  async updateBureau(id: number, updates: { numero?: string; capacite?: number; etablissement_id?: number | null }) {
     const supabase = createClient();
-    const { data, error } = await supabase.from("matieres").insert([item]).select().single();
+    const { data: existing } = await supabase.from("bureaux").select("numero, etablissement_id").eq("id", id);
+    const oldNumero = existing && existing.length > 0 ? existing[0].numero : null;
+    const etabId = updates.etablissement_id ?? (existing && existing.length > 0 ? existing[0].etablissement_id : 1);
+
+    const payload: any = {};
+    if (updates.numero !== undefined) payload.numero = updates.numero.trim();
+    if (updates.capacite !== undefined) payload.capacite = updates.capacite;
+
+    const { data, error } = await supabase.from("bureaux").update(payload).eq("id", id).select();
     if (error) throw error;
-    return data;
+    const updatedRow = data && data.length > 0 ? data[0] : { id, ...payload };
+
+    // Cascade bureau rename to profiles in the same establishment
+    if (oldNumero && payload.numero && oldNumero.trim() !== payload.numero.trim()) {
+      const { data: profiles } = await supabase
+        .from("profiles")
+        .select("id, specialite, bureau")
+        .not("bureau", "is", null);
+      for (const p of profiles || []) {
+        const pEtab = extractEtablissementTag(p.specialite) || 1;
+        if (
+          pEtab === etabId &&
+          p.bureau &&
+          p.bureau.trim().toLowerCase() === oldNumero.trim().toLowerCase()
+        ) {
+          await supabase.from("profiles").update({ bureau: payload.numero }).eq("id", p.id);
+        }
+      }
+    }
+
+    return updatedRow;
+  },
+
+  async deleteBureau(id: number) {
+    const supabase = createClient();
+    const { data: existing } = await supabase.from("bureaux").select("numero, etablissement_id").eq("id", id);
+    if (existing && existing.length > 0) {
+      const oldNumero = existing[0].numero;
+      const etabId = existing[0].etablissement_id || 1;
+      const { data: profiles } = await supabase
+        .from("profiles")
+        .select("id, specialite, bureau")
+        .not("bureau", "is", null);
+      for (const p of profiles || []) {
+        const pEtab = extractEtablissementTag(p.specialite) || 1;
+        if (
+          pEtab === etabId &&
+          p.bureau &&
+          p.bureau.trim().toLowerCase() === oldNumero.trim().toLowerCase()
+        ) {
+          await supabase.from("profiles").update({ bureau: null }).eq("id", p.id);
+        }
+      }
+    }
+    const { error } = await supabase.from("bureaux").delete().eq("id", id);
+    if (error) throw error;
+  },
+
+  // ===================== MATIÈRES =====================
+  async getMatieres(etablissementId?: number | null) {
+    const supabase = createClient();
+    const { data, error } = await supabase.from("matieres").select("*").order("intitule");
+    if (error) throw error;
+    const all = (data || []).map((m: any) => ({
+      ...m,
+      etablissement_id: extractEtablissementTag(m.code) || 1,
+      code: cleanEtablissementTag(m.code),
+      has_cours: m.has_cours ?? true,
+      has_tp: m.has_tp ?? false,
+    }));
+    if (etablissementId) {
+      return all.filter((m: any) => m.etablissement_id === etablissementId);
+    }
+    return all;
+  },
+
+  async createMatiere(item: {
+    code: string;
+    intitule: string;
+    has_cours?: boolean;
+    has_tp?: boolean;
+    etablissement_id?: number | null;
+  }) {
+    const supabase = createClient();
+    const { data: maxIdRow } = await supabase
+      .from("matieres")
+      .select("id")
+      .order("id", { ascending: false })
+      .limit(1);
+    const nextId = (maxIdRow && maxIdRow[0]?.id ? maxIdRow[0].id : 0) + 1;
+
+    const payload = {
+      id: nextId,
+      code: attachEtablissementTag(item.code.trim(), item.etablissement_id),
+      intitule: item.intitule.trim(),
+      has_cours: item.has_cours ?? true,
+      has_tp: item.has_tp ?? false,
+    };
+    const { data, error } = await supabase.from("matieres").insert([payload]).select().single();
+    if (error) throw error;
+    return {
+      ...data,
+      etablissement_id: item.etablissement_id || 1,
+      code: cleanEtablissementTag(data.code),
+    };
+  },
+
+  async updateMatiere(
+    id: number,
+    updates: {
+      code?: string;
+      intitule?: string;
+      has_cours?: boolean;
+      has_tp?: boolean;
+      etablissement_id?: number | null;
+    }
+  ) {
+    const supabase = createClient();
+    const payload: any = {};
+    if (updates.code !== undefined) {
+      payload.code = attachEtablissementTag(updates.code.trim(), updates.etablissement_id);
+    }
+    if (updates.intitule !== undefined) {
+      payload.intitule = updates.intitule.trim();
+    }
+    if (updates.has_cours !== undefined) {
+      payload.has_cours = updates.has_cours;
+    }
+    if (updates.has_tp !== undefined) {
+      payload.has_tp = updates.has_tp;
+    }
+    const { data, error } = await supabase
+      .from("matieres")
+      .update(payload)
+      .eq("id", id)
+      .select();
+    if (error) throw error;
+    const updatedRow = data && data.length > 0 ? data[0] : { id, ...payload };
+    return {
+      ...updatedRow,
+      etablissement_id: updates.etablissement_id || extractEtablissementTag(updatedRow.code) || 1,
+      code: cleanEtablissementTag(updatedRow.code || updates.code || ""),
+    };
+  },
+
+  async deleteMatiere(id: number) {
+    const supabase = createClient();
+    const { error } = await supabase.from("matieres").delete().eq("id", id);
+    if (error) throw error;
+  },
+
+  // ===================== ENSEIGNANT <-> MATIÈRES =====================
+  async getEnseignantMatieres() {
+    const supabase = createClient();
+    const { data, error } = await supabase
+      .from("enseignant_matieres")
+      .select("enseignant_id, matiere_id, matieres(id, code, intitule)");
+    if (error) throw error;
+    return (data || []).map((row: any) => ({
+      ...row,
+      matieres: row.matieres
+        ? {
+            ...row.matieres,
+            code: cleanEtablissementTag(row.matieres.code),
+          }
+        : null,
+    }));
+  },
+
+  async setEnseignantMatieres(enseignantId: string, matiereIds: number[]) {
+    const supabase = createClient();
+    const { error: delErr } = await supabase
+      .from("enseignant_matieres")
+      .delete()
+      .eq("enseignant_id", enseignantId);
+    if (delErr) throw delErr;
+
+    const uniqueIds = Array.from(new Set(matiereIds.map((id) => Number(id)).filter((id) => !Number.isNaN(id))));
+    if (uniqueIds.length === 0) return [];
+
+    const rows = uniqueIds.map((matiere_id) => ({
+      enseignant_id: enseignantId,
+      matiere_id,
+    }));
+    const { data, error: insErr } = await supabase
+      .from("enseignant_matieres")
+      .insert(rows)
+      .select();
+    if (insErr) throw insErr;
+    return data || [];
   },
 
   // ===================== SÉANCES / EMPLOI DU TEMPS =====================
@@ -491,7 +665,18 @@ export const SupabaseService = {
       .select("*, matieres(id, code, intitule), salles(id, numero, capacite, type), classes(id, nom, niveau, effectif), profiles(id, nom, prenom, email)")
       .order("heure_debut");
     if (error) throw error;
-    return data;
+    return (data || []).map((s: any) => ({
+      ...s,
+      matieres: s.matieres
+        ? { ...s.matieres, code: cleanEtablissementTag(s.matieres.code) }
+        : null,
+      salles: s.salles
+        ? { ...s.salles, numero: cleanEtablissementTag(s.salles.numero) }
+        : null,
+      classes: s.classes
+        ? { ...s.classes, nom: cleanEtablissementTag(s.classes.nom) }
+        : null,
+    }));
   },
 
   async createSeance(item: {
@@ -504,9 +689,11 @@ export const SupabaseService = {
     salle_id?: number | null;
     classe_id?: number | null;
     enseignant_id?: string | null;
+    statut?: "en_attente" | "acceptee" | "refusee";
   }) {
     const supabase = createClient();
-    const { data, error } = await supabase.from("seances").insert([item]).select().single();
+    const payload = { ...item, statut: item.statut || "en_attente" };
+    const { data, error } = await supabase.from("seances").insert([payload]).select().single();
     if (error) throw error;
     return data;
   },
@@ -523,6 +710,8 @@ export const SupabaseService = {
       salle_id?: number | null;
       classe_id?: number | null;
       enseignant_id?: string | null;
+      statut?: "en_attente" | "acceptee" | "refusee";
+      motif_refus?: string | null;
     }
   ) {
     const supabase = createClient();
@@ -557,12 +746,33 @@ export const SupabaseService = {
     salle_id?: number | null;
     classe_id?: number | null;
     enseignant_id?: string | null;
+    statut?: "en_attente" | "acceptee" | "refusee";
   }>) {
     if (items.length === 0) return [];
     const supabase = createClient();
-    const { data, error } = await supabase.from("seances").insert(items).select();
+    const payload = items.map((item) => ({ ...item, statut: item.statut || "en_attente" }));
+    const { data, error } = await supabase.from("seances").insert(payload).select();
     if (error) throw error;
     return data;
+  },
+
+  async updateSeancesStatutByEnseignant(
+    enseignantId: string,
+    statut: "en_attente" | "acceptee" | "refusee",
+    motifRefus?: string | null
+  ) {
+    const supabase = createClient();
+    const payload: any = { statut };
+    if (motifRefus !== undefined) {
+      payload.motif_refus = motifRefus;
+    }
+    const { data, error } = await supabase
+      .from("seances")
+      .update(payload)
+      .eq("enseignant_id", enseignantId)
+      .select();
+    if (error) throw error;
+    return data || [];
   },
 
   // ===================== ABSENCES =====================
@@ -589,6 +799,12 @@ export const SupabaseService = {
         seances: a.seances
           ? {
               ...a.seances,
+              matieres: a.seances.matieres
+                ? {
+                    ...a.seances.matieres,
+                    code: cleanEtablissementTag(a.seances.matieres.code),
+                  }
+                : null,
               classes: a.seances.classes
                 ? {
                     ...a.seances.classes,
@@ -613,9 +829,9 @@ export const SupabaseService = {
     seance_id?: number;
   }) {
     const supabase = createClient();
-    const { data, error } = await supabase.from("absences").insert([item]).select().single();
+    const { data, error } = await supabase.from("absences").insert([item]).select();
     if (error) throw error;
-    return data;
+    return data && data.length > 0 ? data[0] : null;
   },
 
   async updateAbsence(id: number, updates: Partial<{ motif: string; justifiee: boolean }>) {
@@ -648,7 +864,15 @@ export const SupabaseService = {
 
     const { data, error } = await query.order("date_depot", { ascending: false });
     if (error) throw error;
-    return data;
+    return (data || []).map((v: any) => ({
+      ...v,
+      voeux_matieres: (v.voeux_matieres || []).map((vm: any) => ({
+        ...vm,
+        matieres: vm.matieres
+          ? { ...vm.matieres, code: cleanEtablissementTag(vm.matieres.code) }
+          : null,
+      })),
+    }));
   },
 
   async submitVoeu(
@@ -814,6 +1038,7 @@ export const SupabaseService = {
     note: number;
     coefficient?: number;
     semestre?: string;
+    type_note?: "DS" | "TP" | "Examen";
     etablissement_id?: number | null;
   }) {
     const supabase = createClient();
@@ -824,6 +1049,7 @@ export const SupabaseService = {
       matiere: item.matiere,
       note: item.note,
       coefficient: item.coefficient,
+      type_note: item.type_note || "DS",
       semestre: attachEtablissementTag(item.semestre || "S1", item.etablissement_id),
     };
     const { data, error } = await supabase.from("notes").insert([payload]).select().single();
@@ -832,6 +1058,32 @@ export const SupabaseService = {
       ...data,
       etablissement_id: item.etablissement_id || 1,
       semestre: cleanEtablissementTag(data.semestre) || "S1",
+    };
+  },
+
+  async updateNote(
+    id: number,
+    updates: Partial<{
+      matiere: string;
+      note: number;
+      coefficient: number;
+      semestre: string;
+      type_note: "DS" | "TP" | "Examen";
+      etablissement_id: number | null;
+    }>
+  ) {
+    const supabase = createClient();
+    const payload: any = { ...updates };
+    if (updates.semestre !== undefined) {
+      payload.semestre = attachEtablissementTag(updates.semestre, updates.etablissement_id);
+    }
+    delete payload.etablissement_id;
+    const { data, error } = await supabase.from("notes").update(payload).eq("id", id).select();
+    if (error) throw error;
+    const updatedRow = data && data.length > 0 ? data[0] : { id, ...payload };
+    return {
+      ...updatedRow,
+      semestre: cleanEtablissementTag(updatedRow.semestre) || "S1",
     };
   },
 

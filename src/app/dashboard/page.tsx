@@ -255,6 +255,18 @@ function DashboardContent() {
                       <UserCheck className="w-4 h-4 shrink-0" />
                       <span>Consulter absences</span>
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectTab("notes")}
+                      className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all duration-200 cursor-pointer text-left ${
+                        activeTab === "notes"
+                          ? "bg-accent text-white shadow-md shadow-indigo-500/25"
+                          : "text-secondary/70 hover:text-secondary hover:bg-secondary/8"
+                      }`}
+                    >
+                      <FileText className="w-4 h-4 shrink-0" />
+                      <span>Consulter les notes</span>
+                    </button>
                   </>
                 )}
 
@@ -286,10 +298,22 @@ function DashboardContent() {
                       <Calendar className="w-4 h-4 shrink-0" />
                       <span>Mes séances</span>
                     </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectTab("notes")}
+                      className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all duration-200 cursor-pointer text-left ${
+                        activeTab === "notes"
+                          ? "bg-accent text-white shadow-md shadow-indigo-500/25"
+                          : "text-secondary/70 hover:text-secondary hover:bg-secondary/8"
+                      }`}
+                    >
+                      <FileText className="w-4 h-4 shrink-0" />
+                      <span>Gérer Fiche des notes</span>
+                    </button>
                   </>
                 )}
 
-                {/* 3. SECRETAIRE (Gérer Fiche des notes + Héritage Étudiant: Consulter l'emploi de temps & Consulter absences) */}
+                {/* 3. SECRETAIRE (Consultation Notes + Emploi du temps & Absences du département) */}
                 {currentUser.role === "Secretaire" && (
                   <>
                     <button
@@ -302,7 +326,7 @@ function DashboardContent() {
                       }`}
                     >
                       <FileText className="w-4 h-4 shrink-0" />
-                      <span>Gérer Fiche des notes</span>
+                      <span>Consulter les notes</span>
                     </button>
                     <button
                       type="button"
@@ -408,6 +432,18 @@ function DashboardContent() {
                     </button>
                     <button
                       type="button"
+                      onClick={() => handleSelectTab("secretaires")}
+                      className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all duration-200 cursor-pointer text-left ${
+                        activeTab === "secretaires"
+                          ? "bg-accent text-white shadow-md shadow-indigo-500/25"
+                          : "text-secondary/70 hover:text-secondary hover:bg-secondary/8"
+                      }`}
+                    >
+                      <FileText className="w-4 h-4 shrink-0" />
+                      <span>Gérer les secrétaires</span>
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => handleSelectTab("departements")}
                       className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all duration-200 cursor-pointer text-left ${
                         activeTab === "departements"
@@ -432,6 +468,18 @@ function DashboardContent() {
                     </button>
                     <button
                       type="button"
+                      onClick={() => handleSelectTab("matieres")}
+                      className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all duration-200 cursor-pointer text-left ${
+                        activeTab === "matieres"
+                          ? "bg-accent text-white shadow-md shadow-indigo-500/25"
+                          : "text-secondary/70 hover:text-secondary hover:bg-secondary/8"
+                      }`}
+                    >
+                      <BookOpen className="w-4 h-4 shrink-0" />
+                      <span>Gérer les matières</span>
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => handleSelectTab("salles")}
                       className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all duration-200 cursor-pointer text-left ${
                         activeTab === "salles"
@@ -441,6 +489,18 @@ function DashboardContent() {
                     >
                       <Building2 className="w-4 h-4 shrink-0" />
                       <span>Gérer les salles (C/TP)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleSelectTab("bureaux")}
+                      className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-xs font-semibold transition-all duration-200 cursor-pointer text-left ${
+                        activeTab === "bureaux"
+                          ? "bg-accent text-white shadow-md shadow-indigo-500/25"
+                          : "text-secondary/70 hover:text-secondary hover:bg-secondary/8"
+                      }`}
+                    >
+                      <Building2 className="w-4 h-4 shrink-0" />
+                      <span>Gérer les bureaux</span>
                     </button>
                     <button
                       type="button"

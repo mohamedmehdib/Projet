@@ -15,9 +15,12 @@ import { Lock as LockIcon, CheckCircle, ShieldAlert, FileCheck, ToggleLeft, Togg
 export type DirecteurEtablissementTab =
   | "enseignants"
   | "etudiants"
+  | "secretaires"
   | "departements"
   | "classes"
+  | "matieres"
   | "salles"
+  | "bureaux"
   | "groupes"
   | "inscriptions"
   | "dashboard"
@@ -61,6 +64,9 @@ export default function RoleDirecteurEtablissement({
   const [departementsList, setDepartementsList] = useState<any[]>([]);
   const [classesList, setClassesList] = useState<any[]>([]);
   const [sallesList, setSallesList] = useState<any[]>([]);
+  const [bureauxList, setBureauxList] = useState<any[]>([]);
+  const [matieresList, setMatieresList] = useState<any[]>([]);
+  const [enseignantMatieresMap, setEnseignantMatieresMap] = useState<Record<string, number[]>>({});
   const [groupesList, setGroupesList] = useState<any[]>([]);
   const [inscriptionsList, setInscriptionsList] = useState<any[]>([]);
   const [timetableData, setTimetableData] = useState<SeanceView[]>([]);
@@ -97,16 +103,22 @@ export default function RoleDirecteurEtablissement({
   const [editUserNom, setEditUserNom] = useState("");
   const [editUserPrenom, setEditUserPrenom] = useState("");
   const [editUserEmail, setEditUserEmail] = useState("");
-  const [editUserGrade, setEditUserGrade] = useState("");
   const [editUserSpecialite, setEditUserSpecialite] = useState("");
   const [editUserBureau, setEditUserBureau] = useState("");
   const [editUserMatricule, setEditUserMatricule] = useState("");
   const [editUserClasse, setEditUserClasse] = useState("");
+  const [editUserMatiereIds, setEditUserMatiereIds] = useState<number[]>([]);
+  const [newUserMatiereIds, setNewUserMatiereIds] = useState<number[]>([]);
+
+  // Edit matière modal state
+  const [editingMatiere, setEditingMatiere] = useState<any | null>(null);
+  const [editMatiereIntitule, setEditMatiereIntitule] = useState("");
+  const [editMatiereHasCours, setEditMatiereHasCours] = useState(true);
+  const [editMatiereHasTp, setEditMatiereHasTp] = useState(false);
 
   // Edit classe modal state
   const [editingClasse, setEditingClasse] = useState<any | null>(null);
   const [editClasseNom, setEditClasseNom] = useState("");
-  const [editClasseNiveau, setEditClasseNiveau] = useState("");
   const [editClasseEffectif, setEditClasseEffectif] = useState("");
   const [editClasseDeptId, setEditClasseDeptId] = useState("");
 
@@ -115,7 +127,11 @@ export default function RoleDirecteurEtablissement({
   const [editSalleNumero, setEditSalleNumero] = useState("");
   const [editSalleCapacite, setEditSalleCapacite] = useState("");
   const [editSalleType, setEditSalleType] = useState<"COURS" | "TP">("COURS");
-  const [editSalleEtage, setEditSalleEtage] = useState("RDC");
+
+  // Edit bureau modal state
+  const [editingBureau, setEditingBureau] = useState<any | null>(null);
+  const [editBureauNumero, setEditBureauNumero] = useState("");
+  const [editBureauCapacite, setEditBureauCapacite] = useState("1");
 
   // Edit groupe TP modal state
   const [editingGroupe, setEditingGroupe] = useState<any | null>(null);
@@ -129,11 +145,10 @@ export default function RoleDirecteurEtablissement({
   const [newUserEmail, setNewUserEmail] = useState("");
   const [newUserPassword, setNewUserPassword] = useState("");
   const [showNewUserPassword, setShowNewUserPassword] = useState(false);
-  const [newUserGrade, setNewUserGrade] = useState("Maître Assistant");
   const [newUserSpecialite, setNewUserSpecialite] = useState("");
   const [newUserMatricule, setNewUserMatricule] = useState("");
   const [newUserClasse, setNewUserClasse] = useState("");
-  const [newUserBureau, setNewUserBureau] = useState("Bureau 102");
+  const [newUserBureau, setNewUserBureau] = useState("");
   const [lastCreatedCredentials, setLastCreatedCredentials] = useState<{
     nom: string;
     email: string;
@@ -147,7 +162,6 @@ export default function RoleDirecteurEtablissement({
 
   // New classe form state
   const [classeNom, setClasseNom] = useState("");
-  const [classeNiveau, setClasseNiveau] = useState("Licence 1");
   const [classeEffectif, setClasseEffectif] = useState("30");
   const [classeDeptId, setClasseDeptId] = useState<string>("");
 
@@ -155,7 +169,15 @@ export default function RoleDirecteurEtablissement({
   const [salleNumero, setSalleNumero] = useState("");
   const [salleCapacite, setSalleCapacite] = useState("");
   const [salleType, setSalleType] = useState<"COURS" | "TP">("COURS");
-  const [salleEtage, setSalleEtage] = useState("RDC");
+
+  // New bureau form state
+  const [bureauNumero, setBureauNumero] = useState("");
+  const [bureauCapacite, setBureauCapacite] = useState("1");
+
+  // New matière form state
+  const [matiereIntitule, setMatiereIntitule] = useState("");
+  const [matiereHasCours, setMatiereHasCours] = useState(true);
+  const [matiereHasTp, setMatiereHasTp] = useState(false);
 
   // New groupe form state
   const [groupeNom, setGroupeNom] = useState("");
@@ -185,11 +207,14 @@ export default function RoleDirecteurEtablissement({
     try {
       setLoadingData(true);
       const userEtabId = currentUser.etablissementId || 1;
-      const [profiles, deps, classes, salles, seances, dbGroupes, dbInscriptions] = await Promise.all([
+      const [profiles, deps, classes, salles, bureaux, matieres, ensMatieres, seances, dbGroupes, dbInscriptions] = await Promise.all([
         SupabaseService.getProfiles().catch(() => []),
         SupabaseService.getDepartements(userEtabId).catch(() => []),
         SupabaseService.getClasses(userEtabId).catch(() => []),
         SupabaseService.getSalles(userEtabId).catch(() => []),
+        SupabaseService.getBureaux(userEtabId).catch(() => []),
+        SupabaseService.getMatieres(userEtabId).catch(() => []),
+        SupabaseService.getEnseignantMatieres().catch(() => []),
         fetchLiveTimetable(12),
         SupabaseService.getGroupesTP(userEtabId).catch(() => []),
         SupabaseService.getInscriptionsCampagnes(userEtabId).catch(() => []),
@@ -244,9 +269,31 @@ export default function RoleDirecteurEtablissement({
           numero: s.numero,
           capacite: s.capacite,
           type: s.type,
-          etage: "Campus",
         }))
       );
+      setBureauxList(
+        (bureaux || []).map((b: any) => ({
+          id: b.id,
+          numero: b.numero,
+          capacite: b.capacite || 1,
+        }))
+      );
+      setMatieresList(
+        (matieres || []).map((m: any) => ({
+          id: m.id,
+          code: m.code,
+          intitule: m.intitule,
+          has_cours: m.has_cours ?? true,
+          has_tp: m.has_tp ?? false,
+        }))
+      );
+      const emMap: Record<string, number[]> = {};
+      for (const row of ensMatieres || []) {
+        if (!row.enseignant_id || !row.matiere_id) continue;
+        if (!emMap[row.enseignant_id]) emMap[row.enseignant_id] = [];
+        emMap[row.enseignant_id].push(Number(row.matiere_id));
+      }
+      setEnseignantMatieresMap(emMap);
       setGroupesList(
         (dbGroupes || []).map((g: any) => ({
           id: g.id,
@@ -313,10 +360,10 @@ export default function RoleDirecteurEtablissement({
     }
   };
 
-  // 1. ADD ENSEIGNANT, ETUDIANT OU DIRECTEUR DE DEPARTEMENT
+  // 1. ADD ENSEIGNANT, ETUDIANT, SECRETAIRE OU DIRECTEUR DE DEPARTEMENT
   const handleAddUserSubmit = async (
     e: React.FormEvent,
-    roleToAdd: "Enseignant" | "Etudiant" | "DirecteurDepartement"
+    roleToAdd: "Enseignant" | "Etudiant" | "DirecteurDepartement" | "Secretaire"
   ) => {
     e.preventDefault();
     if (!newUserNom || !newUserPrenom || !newUserEmail) return;
@@ -342,6 +389,52 @@ export default function RoleDirecteurEtablissement({
       }
     }
 
+    if (roleToAdd === "Enseignant" && newUserBureau) {
+      const capError = validateBureauCapacity(newUserBureau);
+      if (capError) {
+        setFormError(capError);
+        setTimeout(() => setFormError(null), 6000);
+        return;
+      }
+    }
+
+    if (roleToAdd === "Secretaire") {
+      if (!newUserSpecialite) {
+        setFormError("Veuillez sélectionner un département pour le/la secrétaire.");
+        setTimeout(() => setFormError(null), 6000);
+        return;
+      }
+      const existingSecretaire = usersList.find(
+        (u) =>
+          u.role === "Secretaire" &&
+          u.specialite &&
+          u.specialite.trim().toLowerCase() === newUserSpecialite.trim().toLowerCase()
+      );
+      if (existingSecretaire) {
+        setFormError(
+          `Le département "${newUserSpecialite}" possède déjà un(e) secrétaire (${existingSecretaire.prenom} ${existingSecretaire.nom}). Un département ne peut avoir qu'un(e) seul(e) secrétaire.`
+        );
+        setTimeout(() => setFormError(null), 6000);
+        return;
+      }
+    }
+
+    const resolvedStudentClasse =
+      roleToAdd === "Etudiant"
+        ? classesList.some((c) => c.nom === newUserClasse)
+          ? newUserClasse
+          : classesList[0]?.nom || ""
+        : undefined;
+
+    if (roleToAdd === "Etudiant" && resolvedStudentClasse) {
+      const classeCapError = validateClasseCapacity(resolvedStudentClasse);
+      if (classeCapError) {
+        setFormError(classeCapError);
+        setTimeout(() => setFormError(null), 6000);
+        return;
+      }
+    }
+
     try {
       setActionLoading(true);
       setFormError(null);
@@ -352,19 +445,15 @@ export default function RoleDirecteurEtablissement({
       const resolvedPassword =
         roleToAdd === "Etudiant"
           ? studentMatricule
+          : roleToAdd === "Secretaire"
+          ? `secretaire${randomThreeDigits}`
           : `enseignant${randomThreeDigits}`;
 
       const userEtabId = currentUser.etablissementId || 1;
-      const resolvedStudentClasse =
-        roleToAdd === "Etudiant"
-          ? classesList.some((c) => c.nom === newUserClasse)
-            ? newUserClasse
-            : classesList[0]?.nom || ""
-          : undefined;
       const resolvedSpecialite =
         roleToAdd === "Etudiant"
           ? resolvedStudentClasse
-          : roleToAdd === "Enseignant"
+          : roleToAdd === "Enseignant" || roleToAdd === "Secretaire"
           ? newUserSpecialite
           : undefined;
 
@@ -375,7 +464,6 @@ export default function RoleDirecteurEtablissement({
         password: resolvedPassword,
         role: roleToAdd,
         matricule: resolvedMatricule,
-        grade: roleToAdd === "Enseignant" ? newUserGrade : undefined,
         specialite: resolvedSpecialite,
         bureau: roleToAdd === "Enseignant" ? newUserBureau : undefined,
         etablissement_id: userEtabId,
@@ -388,7 +476,6 @@ export default function RoleDirecteurEtablissement({
         email: newUserEmail.trim(),
         role: roleToAdd,
         matricule: resolvedMatricule,
-        grade: newUserGrade,
         specialite: resolvedSpecialite,
         bureau: newUserBureau,
         statut: "Actif",
@@ -396,7 +483,17 @@ export default function RoleDirecteurEtablissement({
 
       setUsersList((prev) => [newEntry, ...prev]);
 
-      if (roleToAdd === "Enseignant") {
+      if (roleToAdd === "Enseignant" && created?.id && newUserMatiereIds.length > 0) {
+        await SupabaseService.setEnseignantMatieres(String(created.id), newUserMatiereIds).catch((err) => {
+          console.error("Error assigning matieres on create:", err);
+        });
+        setEnseignantMatieresMap((prev) => ({
+          ...prev,
+          [String(created.id)]: [...newUserMatiereIds],
+        }));
+      }
+
+      if (roleToAdd === "Enseignant" || roleToAdd === "Secretaire") {
         setLastCreatedCredentials({
           nom: `${newUserPrenom.trim()} ${newUserNom.trim()}`,
           email: newUserEmail.trim(),
@@ -409,6 +506,8 @@ export default function RoleDirecteurEtablissement({
         successMsg = `Étudiant inscrit avec succès ! Son mot de passe est son matricule : ${resolvedMatricule}`;
       } else if (roleToAdd === "DirecteurDepartement") {
         successMsg = `Directeur de département créé avec succès !`;
+      } else if (roleToAdd === "Secretaire") {
+        successMsg = `Secrétaire enregistré(e) avec succès ! Mot de passe généré : ${resolvedPassword}`;
       } else {
         successMsg = `Enseignant enregistré avec succès ! Mot de passe généré : ${resolvedPassword}`;
       }
@@ -422,6 +521,9 @@ export default function RoleDirecteurEtablissement({
       setNewUserPassword("");
       setNewUserMatricule("");
       setNewUserClasse("");
+      setNewUserSpecialite("");
+      setNewUserBureau("");
+      setNewUserMatiereIds([]);
     } catch (err: any) {
       console.error("Error creating user:", err?.message || err);
       const errorMsg =
@@ -437,12 +539,14 @@ export default function RoleDirecteurEtablissement({
   const handleDeleteUser = async (id: string, roleName: string) => {
     try {
       setDeletingId(id);
-      await SupabaseService.deleteUser(id).catch(() => {});
+      await SupabaseService.deleteUser(id);
       setUsersList((prev) => prev.filter((u) => u.id !== id));
-      setFormSuccess("Opération effectuée avec succès !");
+      setFormSuccess("Utilisateur supprimé avec succès !");
       setTimeout(() => setFormSuccess(null), 3000);
     } catch (err: any) {
       console.error("Error deleting user:", err);
+      setFormError(err?.message || "Erreur lors de la suppression de l'utilisateur.");
+      setTimeout(() => setFormError(null), 6000);
     } finally {
       setDeletingId(null);
     }
@@ -558,7 +662,7 @@ export default function RoleDirecteurEtablissement({
       if (oldDeptNom) {
         const teachersToUnlink = usersList.filter(
           (u) =>
-            (u.role === "Enseignant" || u.role === "DirecteurDepartement") &&
+            (u.role === "Enseignant" || u.role === "DirecteurDepartement" || u.role === "Secretaire") &&
             u.specialite &&
             u.specialite.trim().toLowerCase() === oldDeptNom
         );
@@ -573,7 +677,7 @@ export default function RoleDirecteurEtablissement({
         setUsersList((prev) =>
           prev.map((u) => {
             if (
-              (u.role === "Enseignant" || u.role === "DirecteurDepartement") &&
+              (u.role === "Enseignant" || u.role === "DirecteurDepartement" || u.role === "Secretaire") &&
               u.specialite &&
               u.specialite.trim().toLowerCase() === oldDeptNom
             ) {
@@ -662,7 +766,7 @@ export default function RoleDirecteurEtablissement({
       if (oldNom && oldNom.toLowerCase() !== newNom.toLowerCase()) {
         const teachersToUpdate = usersList.filter(
           (u) =>
-            (u.role === "Enseignant" || u.role === "DirecteurDepartement") &&
+            (u.role === "Enseignant" || u.role === "DirecteurDepartement" || u.role === "Secretaire") &&
             u.specialite &&
             u.specialite.trim().toLowerCase() === oldNom.toLowerCase()
         );
@@ -676,7 +780,7 @@ export default function RoleDirecteurEtablissement({
         setUsersList((prev) =>
           prev.map((u) => {
             if (
-              (u.role === "Enseignant" || u.role === "DirecteurDepartement") &&
+              (u.role === "Enseignant" || u.role === "DirecteurDepartement" || u.role === "Secretaire") &&
               u.specialite &&
               u.specialite.trim().toLowerCase() === oldNom.toLowerCase()
             ) {
@@ -744,17 +848,61 @@ export default function RoleDirecteurEtablissement({
     }
   };
 
+  const getBureauOccupancy = (numero: string, excludeUserId?: string) =>
+    usersList.filter(
+      (u) =>
+        (u.role === "Enseignant" || u.role === "DirecteurDepartement") &&
+        u.id !== excludeUserId &&
+        u.bureau &&
+        u.bureau.trim().toLowerCase() === numero.trim().toLowerCase()
+    ).length;
+
+  const validateBureauCapacity = (bureauNumero: string, excludeUserId?: string): string | null => {
+    if (!bureauNumero.trim()) return null;
+    const targetBureau = bureauxList.find(
+      (b) => b.numero.trim().toLowerCase() === bureauNumero.trim().toLowerCase()
+    );
+    if (!targetBureau) return null;
+    const occ = getBureauOccupancy(targetBureau.numero, excludeUserId);
+    if (occ >= (targetBureau.capacite || 1)) {
+      return `Le bureau "${targetBureau.numero}" est déjà complet (${occ}/${targetBureau.capacite || 1} place(s) occupée(s)).`;
+    }
+    return null;
+  };
+
+  const getClasseOccupancy = (classeNom: string, excludeUserId?: string) =>
+    usersList.filter(
+      (u) =>
+        u.role === "Etudiant" &&
+        u.id !== excludeUserId &&
+        u.specialite &&
+        u.specialite.trim().toLowerCase() === classeNom.trim().toLowerCase()
+    ).length;
+
+  const validateClasseCapacity = (classeNom: string, excludeUserId?: string): string | null => {
+    if (!classeNom.trim()) return null;
+    const targetClasse = classesList.find(
+      (c) => c.nom.trim().toLowerCase() === classeNom.trim().toLowerCase()
+    );
+    if (!targetClasse) return null;
+    const occ = getClasseOccupancy(targetClasse.nom, excludeUserId);
+    if (occ >= (targetClasse.effectif || 0)) {
+      return `La classe "${targetClasse.nom}" est déjà complète (${occ}/${targetClasse.effectif} étudiant(s)).`;
+    }
+    return null;
+  };
+
   // Open Edit User Modal (Enseignant, Étudiant, Directeur de Département)
   const handleOpenEditUser = (user: any) => {
     setEditingUser(user);
     setEditUserNom(user.nom || "");
     setEditUserPrenom(user.prenom || "");
     setEditUserEmail(user.email || "");
-    setEditUserGrade(user.grade || "Maître Assistant");
     setEditUserSpecialite(user.specialite || "Informatique");
-    setEditUserBureau(user.bureau || "Bureau 102");
+    setEditUserBureau(user.bureau || "");
     setEditUserMatricule(user.matricule || "");
     setEditUserClasse(user.role === "Etudiant" ? (user.specialite || classesList[0]?.nom || "") : "");
+    setEditUserMatiereIds(enseignantMatieresMap[user.id] || []);
   };
 
   const handleSaveEditUser = async (e: React.FormEvent) => {
@@ -773,6 +921,46 @@ export default function RoleDirecteurEtablissement({
       }
     }
 
+    if ((editingUser.role === "Enseignant" || editingUser.role === "DirecteurDepartement") && editUserBureau) {
+      const capError = validateBureauCapacity(editUserBureau, editingUser.id);
+      if (capError) {
+        setFormError(capError);
+        setTimeout(() => setFormError(null), 6000);
+        return;
+      }
+    }
+
+    if (editingUser.role === "Etudiant" && editUserClasse) {
+      const classeCapError = validateClasseCapacity(editUserClasse, editingUser.id);
+      if (classeCapError) {
+        setFormError(classeCapError);
+        setTimeout(() => setFormError(null), 6000);
+        return;
+      }
+    }
+
+    if (editingUser.role === "Secretaire") {
+      if (!editUserSpecialite) {
+        setFormError("Veuillez sélectionner un département pour le/la secrétaire.");
+        setTimeout(() => setFormError(null), 6000);
+        return;
+      }
+      const existingSecretaire = usersList.find(
+        (u) =>
+          u.id !== editingUser.id &&
+          u.role === "Secretaire" &&
+          u.specialite &&
+          u.specialite.trim().toLowerCase() === editUserSpecialite.trim().toLowerCase()
+      );
+      if (existingSecretaire) {
+        setFormError(
+          `Le département "${editUserSpecialite}" possède déjà un(e) secrétaire (${existingSecretaire.prenom} ${existingSecretaire.nom}). Un département ne peut avoir qu'un(e) seul(e) secrétaire.`
+        );
+        setTimeout(() => setFormError(null), 6000);
+        return;
+      }
+    }
+
     try {
       setActionLoading(true);
       setFormError(null);
@@ -780,10 +968,11 @@ export default function RoleDirecteurEtablissement({
         nom: editUserNom.trim(),
         prenom: editUserPrenom.trim(),
       };
-      if (editingUser.role === "Enseignant" || editingUser.role === "DirecteurDepartement") {
-        updates.grade = editUserGrade;
+      if (editingUser.role === "Enseignant" || editingUser.role === "DirecteurDepartement" || editingUser.role === "Secretaire") {
         updates.specialite = editUserSpecialite;
-        updates.bureau = editUserBureau;
+        if (editingUser.role !== "Secretaire") {
+          updates.bureau = editUserBureau;
+        }
       }
       if (editingUser.role === "Etudiant") {
         updates.matricule = editUserMatricule.trim();
@@ -791,6 +980,14 @@ export default function RoleDirecteurEtablissement({
       }
 
       await SupabaseService.updateProfile(editingUser.id, updates);
+
+      if (editingUser.role === "Enseignant" || editingUser.role === "DirecteurDepartement") {
+        await SupabaseService.setEnseignantMatieres(editingUser.id, editUserMatiereIds);
+        setEnseignantMatieresMap((prev) => ({
+          ...prev,
+          [editingUser.id]: [...editUserMatiereIds],
+        }));
+      }
 
       setUsersList((prev) =>
         prev.map((u) =>
@@ -816,7 +1013,6 @@ export default function RoleDirecteurEtablissement({
   const handleOpenEditClasse = (classe: any) => {
     setEditingClasse(classe);
     setEditClasseNom(classe.nom);
-    setEditClasseNiveau(classe.niveau);
     setEditClasseEffectif(String(classe.effectif));
     const dept = classe.departement_id
       ? departementsList.find((d) => d.id === classe.departement_id)
@@ -826,7 +1022,7 @@ export default function RoleDirecteurEtablissement({
 
   const handleSaveEditClasse = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingClasse || !editClasseNom || !editClasseNiveau) return;
+    if (!editingClasse || !editClasseNom) return;
 
     const cleanNom = editClasseNom.trim().toLowerCase();
     const existingClasse = classesList.find(
@@ -847,13 +1043,20 @@ export default function RoleDirecteurEtablissement({
         setTimeout(() => setFormError(null), 5000);
         return;
       }
+      const currentClassOcc = getClasseOccupancy(editingClasse.nom);
+      if (eff < currentClassOcc) {
+        setFormError(
+          `Impossible de réduire l'effectif à ${eff} : ${currentClassOcc} étudiant(s) sont actuellement inscrits dans la classe "${editingClasse.nom}".`
+        );
+        setTimeout(() => setFormError(null), 6000);
+        return;
+      }
       const deptIdNum = editClasseDeptId ? parseInt(editClasseDeptId, 10) : undefined;
       const matchedDept = departementsList.find((d) => d.id === deptIdNum);
       const userEtabId = currentUser.etablissementId || 1;
 
       await SupabaseService.updateClasse(editingClasse.id, {
         nom: editClasseNom.trim(),
-        niveau: editClasseNiveau.trim(),
         effectif: eff,
         departement_id: deptIdNum,
         etablissement_id: userEtabId,
@@ -868,7 +1071,6 @@ export default function RoleDirecteurEtablissement({
             ? {
                 ...c,
                 nom: newClassName,
-                niveau: editClasseNiveau.trim(),
                 effectif: eff,
                 departement_id: deptIdNum || null,
                 departement: matchedDept ? matchedDept.nom : "Non assigné",
@@ -908,7 +1110,6 @@ export default function RoleDirecteurEtablissement({
     setEditSalleNumero(salle.numero);
     setEditSalleCapacite(String(salle.capacite));
     setEditSalleType(salle.type || "COURS");
-    setEditSalleEtage(salle.etage || "RDC");
   };
 
   const handleSaveEditSalle = async (e: React.FormEvent) => {
@@ -934,6 +1135,36 @@ export default function RoleDirecteurEtablissement({
         setTimeout(() => setFormError(null), 5000);
         return;
       }
+
+      // Vérifier si une classe utilisant cette salle dans son emploi du temps a un effectif supérieur à la nouvelle capacité
+      const latestSeances = await SupabaseService.getSeances();
+      const conflictingClassesMap = new Map<number, { nom: string; effectif: number }>();
+
+      for (const seance of latestSeances || []) {
+        if (seance.salle_id === editingSalle.id && seance.classe_id) {
+          const matchedClass =
+            classesList.find((c) => c.id === seance.classe_id) || seance.classes;
+          const classEffectif = matchedClass?.effectif ?? 0;
+          if (classEffectif > cap) {
+            conflictingClassesMap.set(seance.classe_id, {
+              nom: matchedClass?.nom || `Classe #${seance.classe_id}`,
+              effectif: classEffectif,
+            });
+          }
+        }
+      }
+
+      if (conflictingClassesMap.size > 0) {
+        const details = Array.from(conflictingClassesMap.values())
+          .map((c) => `${c.nom} (${c.effectif} étudiants)`)
+          .join(", ");
+        setFormError(
+          `Impossible de modifier la capacité à ${cap} places : cette salle est déjà utilisée dans l'emploi du temps par ${details}.`
+        );
+        setTimeout(() => setFormError(null), 8000);
+        return;
+      }
+
       const userEtabId = currentUser.etablissementId || 1;
 
       await SupabaseService.updateSalle(editingSalle.id, {
@@ -951,7 +1182,6 @@ export default function RoleDirecteurEtablissement({
                 numero: editSalleNumero.trim().toUpperCase(),
                 capacite: cap,
                 type: editSalleType,
-                etage: editSalleEtage || s.etage,
               }
             : s
         )
@@ -972,7 +1202,7 @@ export default function RoleDirecteurEtablissement({
   // 3. ADD & DELETE CLASSE
   const handleAddClasse = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!classeNom || !classeNiveau) return;
+    if (!classeNom) return;
 
     const cleanNom = classeNom.trim().toLowerCase();
     const existingClasse = classesList.find((c) => c.nom.trim().toLowerCase() === cleanNom);
@@ -995,7 +1225,7 @@ export default function RoleDirecteurEtablissement({
       const userEtabId = currentUser.etablissementId || 1;
       const created = await SupabaseService.createClasse({
         nom: classeNom.trim(),
-        niveau: classeNiveau.trim(),
+        niveau: "Standard",
         effectif: eff,
         departement_id: deptIdNum,
         etablissement_id: userEtabId,
@@ -1008,7 +1238,7 @@ export default function RoleDirecteurEtablissement({
         {
           id: created.id,
           nom: classeNom.trim(),
-          niveau: classeNiveau.trim(),
+          niveau: "Standard",
           effectif: eff,
           departement_id: deptIdNum || null,
           departement: matchedDept ? matchedDept.nom : "Non assigné",
@@ -1090,7 +1320,6 @@ export default function RoleDirecteurEtablissement({
           numero: salleNumero.trim().toUpperCase(),
           capacite: cap,
           type: salleType,
-          etage: salleEtage || "Campus",
         },
       ]);
       setSalleNumero("");
@@ -1117,6 +1346,308 @@ export default function RoleDirecteurEtablissement({
       console.error("Error deleting room:", err);
     } finally {
       setDeletingId(null);
+    }
+  };
+
+  // 4b. ADD, EDIT & DELETE MATIÈRE
+  const handleAddMatiere = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!matiereIntitule.trim()) return;
+    const cleanIntitule = matiereIntitule.trim();
+    const duplicate = matieresList.find(
+      (m) => m.intitule.trim().toLowerCase() === cleanIntitule.toLowerCase()
+    );
+    if (duplicate) {
+      setFormError(`La matière "${cleanIntitule}" existe déjà.`);
+      setTimeout(() => setFormError(null), 6000);
+      return;
+    }
+
+    if (!matiereHasCours && !matiereHasTp) {
+      setFormError("Veuillez cocher au moins un type (Cours ou TP) pour la matière.");
+      setTimeout(() => setFormError(null), 5000);
+      return;
+    }
+
+    const generatedCode =
+      (generateDepartmentCode(cleanIntitule) || "MAT") + "-" + Date.now().toString(36).slice(-4).toUpperCase();
+
+    try {
+      setActionLoading(true);
+      setFormError(null);
+      const userEtabId = currentUser.etablissementId || 1;
+      const created = await SupabaseService.createMatiere({
+        code: generatedCode,
+        intitule: cleanIntitule,
+        has_cours: matiereHasCours,
+        has_tp: matiereHasTp,
+        etablissement_id: userEtabId,
+      });
+      setMatieresList((prev) => [
+        ...prev,
+        {
+          id: created.id,
+          code: created.code,
+          intitule: created.intitule,
+          has_cours: created.has_cours ?? matiereHasCours,
+          has_tp: created.has_tp ?? matiereHasTp,
+        },
+      ]);
+      setMatiereIntitule("");
+      setMatiereHasCours(true);
+      setMatiereHasTp(false);
+      setFormSuccess("Matière ajoutée avec succès !");
+      setTimeout(() => setFormSuccess(null), 4000);
+    } catch (err: any) {
+      console.error("Error creating matiere:", err);
+      setFormError(err?.message || "Erreur lors de la création de la matière.");
+      setTimeout(() => setFormError(null), 6000);
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleOpenEditMatiere = (m: any) => {
+    setEditingMatiere(m);
+    setEditMatiereIntitule(m.intitule || "");
+    setEditMatiereHasCours(m.has_cours ?? true);
+    setEditMatiereHasTp(m.has_tp ?? false);
+  };
+
+  const handleSaveEditMatiere = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingMatiere || !editMatiereIntitule.trim()) return;
+    if (!editMatiereHasCours && !editMatiereHasTp) {
+      setFormError("Veuillez cocher au moins un type (Cours ou TP) pour la matière.");
+      setTimeout(() => setFormError(null), 5000);
+      return;
+    }
+    try {
+      setActionLoading(true);
+      setFormError(null);
+      const userEtabId = currentUser.etablissementId || 1;
+      const updated = await SupabaseService.updateMatiere(editingMatiere.id, {
+        code: editingMatiere.code || "MAT",
+        intitule: editMatiereIntitule.trim(),
+        has_cours: editMatiereHasCours,
+        has_tp: editMatiereHasTp,
+        etablissement_id: userEtabId,
+      });
+      setMatieresList((prev) =>
+        prev.map((m) =>
+          m.id === editingMatiere.id
+            ? {
+                ...m,
+                code: updated.code,
+                intitule: updated.intitule,
+                has_cours: updated.has_cours ?? editMatiereHasCours,
+                has_tp: updated.has_tp ?? editMatiereHasTp,
+              }
+            : m
+        )
+      );
+      setEditingMatiere(null);
+      setFormSuccess("Matière mise à jour avec succès !");
+      setTimeout(() => setFormSuccess(null), 4000);
+    } catch (err: any) {
+      console.error("Error updating matiere:", err);
+      setFormError(err?.message || "Erreur lors de la mise à jour de la matière.");
+      setTimeout(() => setFormError(null), 6000);
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleDeleteMatiere = async (id: number) => {
+    try {
+      setDeletingId(id);
+      await SupabaseService.deleteMatiere(id);
+      setMatieresList((prev) => prev.filter((m) => m.id !== id));
+      setEnseignantMatieresMap((prev) => {
+        const next: Record<string, number[]> = {};
+        for (const [uid, ids] of Object.entries(prev)) {
+          next[uid] = ids.filter((mid) => mid !== id);
+        }
+        return next;
+      });
+      setFormSuccess("Matière supprimée.");
+      setTimeout(() => setFormSuccess(null), 3000);
+    } catch (err: any) {
+      console.error("Error deleting matiere:", err);
+      setFormError(err?.message || "Impossible de supprimer cette matière (elle est peut-être utilisée dans des séances).");
+      setTimeout(() => setFormError(null), 6000);
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  // 4c. ADD, EDIT & DELETE BUREAU
+  const handleAddBureau = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!bureauNumero.trim()) return;
+    const cap = parseInt(bureauCapacite, 10);
+    if (isNaN(cap) || cap < 1) {
+      setFormError("La capacité du bureau doit être au minimum 1.");
+      setTimeout(() => setFormError(null), 6000);
+      return;
+    }
+    const cleanNum = bureauNumero.trim();
+    if (bureauxList.some((b) => b.numero.trim().toLowerCase() === cleanNum.toLowerCase())) {
+      setFormError(`Un bureau portant le numéro "${cleanNum}" existe déjà.`);
+      setTimeout(() => setFormError(null), 6000);
+      return;
+    }
+
+    try {
+      setActionLoading(true);
+      setFormError(null);
+      const userEtabId = currentUser.etablissementId || 1;
+      const created = await SupabaseService.createBureau({
+        numero: cleanNum,
+        capacite: cap,
+        etablissement_id: userEtabId,
+      });
+      setBureauxList((prev) => [
+        ...prev,
+        {
+          id: created.id,
+          numero: created.numero,
+          capacite: created.capacite || cap,
+        },
+      ]);
+      setBureauNumero("");
+      setBureauCapacite("1");
+      setFormSuccess("Bureau ajouté avec succès !");
+      setTimeout(() => setFormSuccess(null), 4000);
+    } catch (err: any) {
+      console.error("Error creating bureau:", err);
+      setFormError(err?.message || "Erreur lors de la création du bureau.");
+      setTimeout(() => setFormError(null), 6000);
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleOpenEditBureau = (b: any) => {
+    setEditingBureau(b);
+    setEditBureauNumero(b.numero || "");
+    setEditBureauCapacite(String(b.capacite || 1));
+  };
+
+  const handleSaveEditBureau = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingBureau || !editBureauNumero.trim()) return;
+    const cap = parseInt(editBureauCapacite, 10);
+    if (isNaN(cap) || cap < 1) {
+      setFormError("La capacité du bureau doit être au minimum 1.");
+      setTimeout(() => setFormError(null), 6000);
+      return;
+    }
+    const currentOcc = getBureauOccupancy(editingBureau.numero);
+    if (cap < currentOcc) {
+      setFormError(
+        `Impossible de réduire la capacité à ${cap} : ${currentOcc} enseignant(s) occupent actuellement le bureau "${editingBureau.numero}".`
+      );
+      setTimeout(() => setFormError(null), 6000);
+      return;
+    }
+
+    try {
+      setActionLoading(true);
+      setFormError(null);
+      const userEtabId = currentUser.etablissementId || 1;
+      const oldNumero = editingBureau.numero;
+      const updated = await SupabaseService.updateBureau(editingBureau.id, {
+        numero: editBureauNumero.trim(),
+        capacite: cap,
+        etablissement_id: userEtabId,
+      });
+      setBureauxList((prev) =>
+        prev.map((b) =>
+          b.id === editingBureau.id
+            ? {
+                ...b,
+                numero: updated.numero,
+                capacite: updated.capacite || cap,
+              }
+            : b
+        )
+      );
+      if (oldNumero && oldNumero.trim() !== updated.numero.trim()) {
+        setUsersList((prev) =>
+          prev.map((u) =>
+            u.bureau && u.bureau.trim().toLowerCase() === oldNumero.trim().toLowerCase()
+              ? { ...u, bureau: updated.numero }
+              : u
+          )
+        );
+        if (editingUser && editUserBureau && editUserBureau.trim().toLowerCase() === oldNumero.trim().toLowerCase()) {
+          setEditUserBureau(updated.numero);
+        }
+      }
+      setEditingBureau(null);
+      setFormSuccess("Bureau mis à jour avec succès !");
+      setTimeout(() => setFormSuccess(null), 4000);
+    } catch (err: any) {
+      console.error("Error updating bureau:", err);
+      setFormError(err?.message || "Erreur lors de la mise à jour du bureau.");
+      setTimeout(() => setFormError(null), 6000);
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleDeleteBureau = async (id: number) => {
+    try {
+      setDeletingId(id);
+      const target = bureauxList.find((b) => b.id === id);
+      await SupabaseService.deleteBureau(id);
+      setBureauxList((prev) => prev.filter((b) => b.id !== id));
+      if (target?.numero) {
+        setUsersList((prev) =>
+          prev.map((u) =>
+            u.bureau && u.bureau.trim().toLowerCase() === target.numero.trim().toLowerCase()
+              ? { ...u, bureau: "" }
+              : u
+          )
+        );
+        if (editingUser && editUserBureau && editUserBureau.trim().toLowerCase() === target.numero.trim().toLowerCase()) {
+          setEditUserBureau("");
+        }
+      }
+      setFormSuccess("Bureau supprimé.");
+      setTimeout(() => setFormSuccess(null), 3000);
+    } catch (err: any) {
+      console.error("Error deleting bureau:", err);
+      setFormError(err?.message || "Erreur lors de la suppression du bureau.");
+      setTimeout(() => setFormError(null), 6000);
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  const handleRemoveEnseignantFromBureau = async (enseignantId: string, bureauNumero: string) => {
+    try {
+      setActionLoading(true);
+      setFormError(null);
+      await SupabaseService.updateProfile(enseignantId, { bureau: null });
+      const targetUser = usersList.find((u) => u.id === enseignantId);
+      setUsersList((prev) =>
+        prev.map((u) => (u.id === enseignantId ? { ...u, bureau: "" } : u))
+      );
+      if (editingUser && editingUser.id === enseignantId) {
+        setEditUserBureau("");
+      }
+      setFormSuccess(
+        `${targetUser ? `${targetUser.prenom} ${targetUser.nom}` : "Enseignant"} retiré du bureau "${bureauNumero}".`
+      );
+      setTimeout(() => setFormSuccess(null), 4000);
+    } catch (err: any) {
+      console.error("Error removing enseignant from bureau:", err);
+      setFormError(err?.message || "Erreur lors du retrait de l'enseignant.");
+      setTimeout(() => setFormError(null), 6000);
+    } finally {
+      setActionLoading(false);
     }
   };
 
@@ -1370,20 +1901,26 @@ export default function RoleDirecteurEtablissement({
         <h1 className="text-2xl sm:text-3xl font-extrabold text-secondary tracking-tight">
           {activeTab === "enseignants" && "Gérer les enseignants"}
           {activeTab === "etudiants" && "Gérer les étudiants"}
+          {activeTab === "secretaires" && "Gérer les secrétaires"}
           {activeTab === "departements" && "Gérer les départements"}
           {activeTab === "classes" && "Gérer les classes"}
+          {activeTab === "matieres" && "Gérer les matières"}
           {activeTab === "salles" && "Gérer les salles"}
+          {activeTab === "bureaux" && "Gérer les bureaux"}
           {activeTab === "groupes" && "Créer les groupes TP"}
           {activeTab === "inscriptions" && "Établir inscription"}
           {activeTab === "dashboard" && "Consulter Dashboard"}
           {activeTab === "profile" && "Mon profil"}
         </h1>
         <p className="text-xs sm:text-sm text-secondary/65 font-medium mt-1">
-          {activeTab === "enseignants" && "Supervisez le corps enseignant, grades et affectations de l'établissement."}
+          {activeTab === "enseignants" && "Supervisez le corps enseignant, départements, bureaux et matières de l'établissement."}
           {activeTab === "etudiants" && "Consultez et gérez la liste des étudiants de l'établissement."}
+          {activeTab === "secretaires" && "Ajoutez et gérez les comptes secrétaires de l'établissement."}
           {activeTab === "departements" && "Administrez les départements académiques et leurs responsables."}
-          {activeTab === "classes" && "Gérez l'ensemble des classes, niveaux et effectifs."}
+          {activeTab === "classes" && "Gérez l'ensemble des classes et effectifs."}
+          {activeTab === "matieres" && "Ajoutez, modifiez et organisez les matières enseignées dans l'établissement."}
           {activeTab === "salles" && "Gérez les salles de cours et TP de l'établissement."}
+          {activeTab === "bureaux" && "Ajoutez, modifiez et attribuez les bureaux des enseignants de l'établissement."}
           {activeTab === "groupes" && "Créez et gérez les groupes de travaux pratiques (TP)."}
           {activeTab === "inscriptions" && "Établissez et gérez les dates et périodes d'inscription universitaire."}
           {activeTab === "dashboard" && "Consultez les statistiques et indicateurs globaux de l'établissement."}
@@ -1391,7 +1928,7 @@ export default function RoleDirecteurEtablissement({
         </p>
       </div>
 
-      {lastCreatedCredentials && activeTab === "enseignants" && (
+      {lastCreatedCredentials && (activeTab === "enseignants" || activeTab === "secretaires") && (
         <div className="p-4 rounded-2xl bg-indigo-500/10 border border-indigo-500/30 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-fadeIn shadow-xs">
           <div className="flex items-center gap-3">
             <div className="w-8 h-8 rounded-xl bg-indigo-500/20 text-indigo-400 flex items-center justify-center shrink-0">
@@ -1477,10 +2014,6 @@ export default function RoleDirecteurEtablissement({
                     <input type="email" disabled value={editUserEmail} className="w-full h-9 px-3 rounded-xl border border-secondary/20 bg-secondary/10 text-xs text-secondary/60 font-medium cursor-not-allowed" />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-semibold text-secondary/70 mb-1">Grade</label>
-                    <input type="text" value={editUserGrade} onChange={(e) => setEditUserGrade(e.target.value)} className="w-full h-9 px-3 rounded-xl border border-secondary/20 bg-primary text-xs text-secondary font-medium focus:outline-hidden focus:border-indigo-500" />
-                  </div>
-                  <div>
                     <label className="block text-[11px] font-semibold text-secondary/70 mb-1">Département</label>
                     <select
                       value={editUserSpecialite}
@@ -1497,8 +2030,58 @@ export default function RoleDirecteurEtablissement({
                   </div>
                   <div>
                     <label className="block text-[11px] font-semibold text-secondary/70 mb-1">Bureau</label>
-                    <input type="text" value={editUserBureau} onChange={(e) => setEditUserBureau(e.target.value)} className="w-full h-9 px-3 rounded-xl border border-secondary/20 bg-primary text-xs text-secondary font-medium focus:outline-hidden focus:border-indigo-500" />
+                    <select
+                      value={editUserBureau}
+                      onChange={(e) => setEditUserBureau(e.target.value)}
+                      className="w-full h-9 px-3 rounded-xl border border-secondary/20 bg-primary text-xs text-secondary font-medium focus:outline-hidden focus:border-indigo-500"
+                    >
+                      <option value="">-- Aucun bureau --</option>
+                      {editUserBureau && !bureauxList.some((b) => b.numero === editUserBureau) && (
+                        <option value={editUserBureau}>{editUserBureau} (Actuel)</option>
+                      )}
+                      {bureauxList.map((b) => {
+                        const occ = getBureauOccupancy(b.numero, editingUser?.id);
+                        const isFull = occ >= (b.capacite || 1);
+                        return (
+                          <option key={b.id} value={b.numero} disabled={isFull}>
+                            {b.numero} ({occ}/{b.capacite}){isFull ? " — Complet" : ""}
+                          </option>
+                        );
+                      })}
+                    </select>
                   </div>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-secondary/70 mb-1.5">
+                    Matières assignées ({editUserMatiereIds.length})
+                  </label>
+                  {matieresList.length === 0 ? (
+                    <p className="text-[11px] text-secondary/50 italic">Aucune matière disponible. Ajoutez des matières dans l&apos;onglet &quot;Gérer les matières&quot;.</p>
+                  ) : (
+                    <div className="flex flex-wrap gap-2 p-2.5 rounded-xl border border-secondary/15 bg-primary/70 max-h-36 overflow-y-auto">
+                      {matieresList.map((m) => {
+                        const selected = editUserMatiereIds.includes(m.id);
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() =>
+                              setEditUserMatiereIds((prev) =>
+                                selected ? prev.filter((id) => id !== m.id) : [...prev, m.id]
+                              )
+                            }
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-all cursor-pointer ${
+                              selected
+                                ? "bg-indigo-600 text-white border-indigo-600 shadow-xs"
+                                : "bg-secondary/5 text-secondary/75 border-secondary/15 hover:border-indigo-500/40"
+                            }`}
+                          >
+                            {m.intitule}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
                 <div className="pt-2 flex justify-end gap-2 border-t border-indigo-500/15">
                   <button type="button" onClick={() => setEditingUser(null)} className="px-3.5 py-1.5 rounded-xl border border-secondary/20 text-xs font-semibold text-secondary/70 hover:bg-secondary/5">Annuler</button>
@@ -1530,10 +2113,6 @@ export default function RoleDirecteurEtablissement({
                     <input type="email" required placeholder="enseignant@iset.tn" value={newUserEmail} onChange={(e) => setNewUserEmail(e.target.value)} className="w-full h-9 px-3 rounded-xl border border-secondary/20 bg-primary text-xs text-secondary font-medium focus:outline-hidden focus:border-accent" />
                   </div>
                   <div>
-                    <label className="block text-[11px] font-semibold text-secondary/70 mb-1">Grade</label>
-                    <input type="text" placeholder="Maître Technologue" value={newUserGrade} onChange={(e) => setNewUserGrade(e.target.value)} className="w-full h-9 px-3 rounded-xl border border-secondary/20 bg-primary text-xs text-secondary font-medium focus:outline-hidden focus:border-accent" />
-                  </div>
-                  <div>
                     <label className="block text-[11px] font-semibold text-secondary/70 mb-1">Département</label>
                     <select
                       value={newUserSpecialite}
@@ -1550,8 +2129,55 @@ export default function RoleDirecteurEtablissement({
                   </div>
                   <div>
                     <label className="block text-[11px] font-semibold text-secondary/70 mb-1">Bureau</label>
-                    <input type="text" placeholder="B204" value={newUserBureau} onChange={(e) => setNewUserBureau(e.target.value)} className="w-full h-9 px-3 rounded-xl border border-secondary/20 bg-primary text-xs text-secondary font-medium focus:outline-hidden focus:border-accent" />
+                    <select
+                      value={newUserBureau}
+                      onChange={(e) => setNewUserBureau(e.target.value)}
+                      className="w-full h-9 px-3 rounded-xl border border-secondary/20 bg-primary text-xs text-secondary font-medium focus:outline-hidden focus:border-accent"
+                    >
+                      <option value="">-- Aucun bureau --</option>
+                      {bureauxList.map((b) => {
+                        const occ = getBureauOccupancy(b.numero);
+                        const isFull = occ >= (b.capacite || 1);
+                        return (
+                          <option key={b.id} value={b.numero} disabled={isFull}>
+                            {b.numero} ({occ}/{b.capacite}){isFull ? " — Complet" : ""}
+                          </option>
+                        );
+                      })}
+                    </select>
                   </div>
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-secondary/70 mb-1.5">
+                    Matières enseignées ({newUserMatiereIds.length})
+                  </label>
+                  {matieresList.length === 0 ? (
+                    <p className="text-[11px] text-secondary/50 italic">Aucune matière disponible.</p>
+                  ) : (
+                    <div className="flex flex-wrap gap-2 p-2.5 rounded-xl border border-secondary/15 bg-primary/70 max-h-36 overflow-y-auto">
+                      {matieresList.map((m) => {
+                        const selected = newUserMatiereIds.includes(m.id);
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() =>
+                              setNewUserMatiereIds((prev) =>
+                                selected ? prev.filter((id) => id !== m.id) : [...prev, m.id]
+                              )
+                            }
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-all cursor-pointer ${
+                              selected
+                                ? "bg-accent text-white border-accent shadow-xs"
+                                : "bg-secondary/5 text-secondary/75 border-secondary/15 hover:border-accent/40"
+                            }`}
+                          >
+                            {m.intitule}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
                 <div className="pt-2 flex justify-end gap-2">
                   <button type="button" onClick={() => setIsAddingUser(false)} className="px-3 py-1.5 rounded-xl border border-secondary/20 text-xs font-semibold text-secondary/70 hover:bg-secondary/5">Annuler</button>
@@ -1576,8 +2202,9 @@ export default function RoleDirecteurEtablissement({
                       <th className="py-3 px-3">Nom</th>
                       <th className="py-3 px-3">Prénom</th>
                       <th className="py-3 px-3">Email</th>
-                      <th className="py-3 px-3">Grade</th>
                       <th className="py-3 px-3">Département</th>
+                      <th className="py-3 px-3">Bureau</th>
+                      <th className="py-3 px-3">Matières</th>
                       <th className="py-3 px-3 text-center">Action</th>
                     </tr>
                   </thead>
@@ -1599,11 +2226,41 @@ export default function RoleDirecteurEtablissement({
                           </td>
                           <td className="py-3.5 px-3 text-secondary">{u.prenom}</td>
                           <td className="py-3.5 px-3 text-secondary font-mono text-xs">{u.email}</td>
-                          <td className="py-3.5 px-3 text-secondary">{u.grade || "Enseignant"}</td>
                           <td className="py-3.5 px-3 text-secondary font-medium">
                             <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold bg-indigo-500/10 text-indigo-500 border border-indigo-500/20">
                               {u.specialite || "Non assigné"}
                             </span>
+                          </td>
+                          <td className="py-3.5 px-3 text-secondary font-medium">
+                            {u.bureau ? (
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-semibold bg-amber-500/10 text-amber-600 dark:text-amber-400 border border-amber-500/20">
+                                {u.bureau}
+                              </span>
+                            ) : (
+                              <span className="text-[11px] text-secondary/40 italic">Non assigné</span>
+                            )}
+                          </td>
+                          <td className="py-3.5 px-3">
+                            {(() => {
+                              const ids = enseignantMatieresMap[u.id] || [];
+                              const assigned = matieresList.filter((m) => ids.includes(m.id));
+                              if (assigned.length === 0) {
+                                return <span className="text-[11px] text-secondary/40 italic">Aucune</span>;
+                              }
+                              return (
+                                <div className="flex flex-wrap gap-1 max-w-[220px]">
+                                  {assigned.map((m) => (
+                                    <span
+                                      key={m.id}
+                                      title={m.intitule}
+                                      className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20"
+                                    >
+                                      {m.intitule}
+                                    </span>
+                                  ))}
+                                </div>
+                              );
+                            })()}
                           </td>
                           <td className="py-3.5 px-3 text-center">
                             <div className="flex items-center justify-center gap-1.5">
@@ -1687,11 +2344,15 @@ export default function RoleDirecteurEtablissement({
                     <label className="block text-[11px] font-semibold text-secondary/70 mb-1">Classe</label>
                     <select value={editUserClasse} onChange={(e) => setEditUserClasse(e.target.value)} className="w-full h-9 px-3 rounded-xl border border-secondary/20 bg-primary text-xs text-secondary font-medium focus:outline-hidden focus:border-indigo-500">
                       <option value="">Non assignée</option>
-                      {classesList.map((c) => (
-                        <option key={c.id} value={c.nom}>
-                          {c.nom} ({c.niveau})
-                        </option>
-                      ))}
+                      {classesList.map((c) => {
+                        const occ = getClasseOccupancy(c.nom, editingUser?.id);
+                        const isFull = occ >= (c.effectif || 0);
+                        return (
+                          <option key={c.id} value={c.nom} disabled={isFull}>
+                            {c.nom} ({occ}/{c.effectif}){isFull ? " — Complet" : ""}
+                          </option>
+                        );
+                      })}
                     </select>
                   </div>
                 </div>
@@ -1740,11 +2401,15 @@ export default function RoleDirecteurEtablissement({
                       {classesList.length === 0 ? (
                         <option value="">Aucune classe disponible</option>
                       ) : (
-                        classesList.map((c) => (
-                          <option key={c.id} value={c.nom}>
-                            {c.nom} ({c.niveau})
-                          </option>
-                        ))
+                        classesList.map((c) => {
+                          const occ = getClasseOccupancy(c.nom);
+                          const isFull = occ >= (c.effectif || 0);
+                          return (
+                            <option key={c.id} value={c.nom} disabled={isFull}>
+                              {c.nom} ({occ}/{c.effectif}){isFull ? " — Complet" : ""}
+                            </option>
+                          );
+                        })
                       )}
                     </select>
                   </div>
@@ -1806,6 +2471,202 @@ export default function RoleDirecteurEtablissement({
                                 type="button"
                                 disabled={deletingId === u.id}
                                 onClick={() => handleDeleteUser(u.id, "Étudiant")}
+                                title="Supprimer"
+                                className="p-1.5 rounded-lg text-secondary/60 hover:text-rose-500 hover:bg-rose-500/10 transition-colors disabled:opacity-40"
+                              >
+                                {deletingId === u.id ? <Loader2 className="w-3.5 h-3.5 animate-spin text-rose-500" /> : <Trash2 className="w-3.5 h-3.5" />}
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* ================= TAB 2B: GÉRER LES SECRÉTAIRES ================= */}
+      {activeTab === "secretaires" && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="rounded-2xl border border-secondary/15 bg-primary/90 p-4 shadow-md backdrop-blur-xl">
+              <span className="text-[11px] font-bold text-secondary/50 uppercase tracking-wider block">Total Secrétaires</span>
+              <span className="text-2xl font-extrabold text-secondary mt-1 block">
+                {usersList.filter((u) => u.role === "Secretaire").length}
+              </span>
+            </div>
+            <div className="rounded-2xl border border-emerald-500/20 bg-emerald-500/5 p-4 shadow-md backdrop-blur-xl">
+              <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 uppercase tracking-wider block">Statut Actif</span>
+              <span className="text-2xl font-extrabold text-emerald-600 dark:text-emerald-400 mt-1 block">
+                {usersList.filter((u) => u.role === "Secretaire").length}
+              </span>
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-secondary/15 bg-primary/90 p-5 sm:p-7 shadow-2xl backdrop-blur-xl overflow-hidden">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 pb-4 border-b border-secondary/10">
+              <div>
+                <h3 className="text-sm font-extrabold text-secondary">Liste des Secrétaires</h3>
+                <p className="text-[11px] text-secondary/50 font-medium">Comptes secrétaires rattachés à l&apos;établissement</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsAddingUser(!isAddingUser)}
+                className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-accent text-white text-xs font-semibold hover:opacity-95 transition-all shadow-md shadow-indigo-500/20 cursor-pointer"
+              >
+                {isAddingUser ? <X className="w-3.5 h-3.5" /> : <Plus className="w-3.5 h-3.5" />}
+                <span>{isAddingUser ? "Fermer" : "Ajouter un(e) secrétaire"}</span>
+              </button>
+            </div>
+
+            {editingUser && editingUser.role === "Secretaire" && (
+              <form onSubmit={handleSaveEditUser} className="mb-6 p-4 rounded-2xl border border-indigo-500/25 bg-indigo-500/5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h4 className="text-xs font-bold text-indigo-400 flex items-center gap-1.5">
+                    <Edit className="w-3.5 h-3.5" /> Modifier le compte secrétaire ({editingUser.prenom} {editingUser.nom})
+                  </h4>
+                  <button type="button" onClick={() => setEditingUser(null)} className="text-secondary/50 hover:text-secondary">
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-[10px] font-semibold text-secondary/70 mb-1">Nom</label>
+                    <input type="text" required value={editUserNom} onChange={(e) => setEditUserNom(e.target.value)} className="w-full h-9 px-3 rounded-xl border border-secondary/20 bg-primary text-xs text-secondary font-medium focus:outline-hidden focus:border-indigo-500" />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-semibold text-secondary/70 mb-1">Prénom</label>
+                    <input type="text" required value={editUserPrenom} onChange={(e) => setEditUserPrenom(e.target.value)} className="w-full h-9 px-3 rounded-xl border border-secondary/20 bg-primary text-xs text-secondary font-medium focus:outline-hidden focus:border-indigo-500" />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-semibold text-secondary/70 mb-1">Département</label>
+                    <select
+                      required
+                      value={editUserSpecialite}
+                      onChange={(e) => setEditUserSpecialite(e.target.value)}
+                      className="w-full h-9 px-3 rounded-xl border border-secondary/20 bg-primary text-xs text-secondary font-medium focus:outline-hidden focus:border-indigo-500"
+                    >
+                      <option value="">-- Choisir un département --</option>
+                      {departementsList.map((d) => {
+                        const takenBy = usersList.find(
+                          (u) =>
+                            u.id !== editingUser.id &&
+                            u.role === "Secretaire" &&
+                            u.specialite?.trim().toLowerCase() === d.nom.trim().toLowerCase()
+                        );
+                        return (
+                          <option key={d.id} value={d.nom} disabled={Boolean(takenBy)}>
+                            {d.nom}{takenBy ? ` (Déjà attribué à ${takenBy.prenom} ${takenBy.nom})` : ""}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
+                </div>
+                <div className="flex justify-end gap-2">
+                  <button type="button" onClick={() => setEditingUser(null)} className="px-3.5 h-9 rounded-xl border border-secondary/20 text-xs font-semibold text-secondary/70 hover:bg-secondary/5">Annuler</button>
+                  <button type="submit" disabled={actionLoading} className="px-5 h-9 rounded-xl bg-indigo-600 text-white text-xs font-semibold hover:bg-indigo-700 disabled:opacity-50 flex items-center gap-1.5">
+                    {actionLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle2 className="w-3.5 h-3.5" />}
+                    <span>Enregistrer</span>
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {isAddingUser && (
+              <form onSubmit={(e) => handleAddUserSubmit(e, "Secretaire")} className="mb-6 p-4 rounded-2xl border border-accent/20 bg-accent/5 space-y-3">
+                <h4 className="text-xs font-bold text-accent">Nouveau compte Secrétaire</h4>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  <input type="text" required placeholder="Nom" value={newUserNom} onChange={(e) => setNewUserNom(e.target.value)} className="h-9 px-3 rounded-xl border border-secondary/20 bg-primary text-xs text-secondary font-medium focus:outline-hidden focus:border-accent" />
+                  <input type="text" required placeholder="Prénom" value={newUserPrenom} onChange={(e) => setNewUserPrenom(e.target.value)} className="h-9 px-3 rounded-xl border border-secondary/20 bg-primary text-xs text-secondary font-medium focus:outline-hidden focus:border-accent" />
+                  <input type="email" required placeholder="Email institutionnel" value={newUserEmail} onChange={(e) => setNewUserEmail(e.target.value)} className="h-9 px-3 rounded-xl border border-secondary/20 bg-primary text-xs text-secondary font-medium focus:outline-hidden focus:border-accent" />
+                  <select
+                    required
+                    value={newUserSpecialite}
+                    onChange={(e) => setNewUserSpecialite(e.target.value)}
+                    className="h-9 px-3 rounded-xl border border-secondary/20 bg-primary text-xs text-secondary font-medium focus:outline-hidden focus:border-accent"
+                  >
+                    <option value="">-- Choisir un département --</option>
+                    {departementsList.map((d) => {
+                      const takenBy = usersList.find(
+                        (u) =>
+                          u.role === "Secretaire" &&
+                          u.specialite?.trim().toLowerCase() === d.nom.trim().toLowerCase()
+                      );
+                      return (
+                        <option key={d.id} value={d.nom} disabled={Boolean(takenBy)}>
+                          {d.nom}{takenBy ? ` (Déjà attribué)` : ""}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+                <div className="flex items-center justify-between pt-1">
+                  <span className="text-[11px] text-secondary/60 font-medium">
+                    Un mot de passe sécurisé (<code className="text-accent font-semibold">secretaireXXX</code>) sera généré automatiquement.
+                  </span>
+                  <button type="submit" disabled={actionLoading} className="px-5 h-9 rounded-xl bg-accent text-white text-xs font-semibold hover:opacity-95 disabled:opacity-50 flex items-center gap-1.5 cursor-pointer">
+                    {actionLoading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
+                    <span>Créer le compte</span>
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {loadingData ? (
+              <TableLoadingSkeleton rows={4} cols={4} />
+            ) : usersList.filter((u) => u.role === "Secretaire").length === 0 ? (
+              <div className="py-10 text-center text-secondary/50 text-xs">
+                Aucun(e) secrétaire enregistré(e) dans cet établissement.
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-secondary/10 text-[10px] font-extrabold text-secondary/50 uppercase tracking-wider">
+                      <th className="py-3 px-3">Secrétaire</th>
+                      <th className="py-3 px-3">Email</th>
+                      <th className="py-3 px-3">Département</th>
+                      <th className="py-3 px-3">Statut</th>
+                      <th className="py-3 px-3 text-center">Action</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-secondary/10">
+                    {usersList
+                      .filter((u) => u.role === "Secretaire")
+                      .map((u) => (
+                        <tr key={u.id} className="hover:bg-secondary/5 transition-colors">
+                          <td className="py-3.5 px-3 font-bold text-secondary">
+                            {u.prenom} {u.nom}
+                          </td>
+                          <td className="py-3.5 px-3 text-secondary/75 font-medium">{u.email}</td>
+                          <td className="py-3.5 px-3">
+                            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-indigo-500/10 text-indigo-600 dark:text-indigo-400 border border-indigo-500/20">
+                              {u.specialite || "Non assigné"}
+                            </span>
+                          </td>
+                          <td className="py-3.5 px-3">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
+                              {u.statut || "Actif"}
+                            </span>
+                          </td>
+                          <td className="py-3.5 px-3 text-center">
+                            <div className="flex items-center justify-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => handleOpenEditUser(u)}
+                                title="Modifier ce compte secrétaire"
+                                className="p-1.5 rounded-lg text-secondary/60 hover:text-indigo-500 hover:bg-indigo-500/10 transition-colors"
+                              >
+                                <Edit className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                disabled={deletingId === u.id}
+                                onClick={() => handleDeleteUser(u.id, "Secrétaire")}
                                 title="Supprimer"
                                 className="p-1.5 rounded-lg text-secondary/60 hover:text-rose-500 hover:bg-rose-500/10 transition-colors disabled:opacity-40"
                               >
@@ -1902,7 +2763,7 @@ export default function RoleDirecteurEtablissement({
                         .filter((u) => u.role === "Enseignant" || u.role === "DirecteurDepartement")
                         .map((t) => (
                           <option key={t.id} value={t.id}>
-                            {t.prenom} {t.nom} ({t.grade || "Enseignant"} · {t.specialite || "Spécialité"})
+                            {t.prenom} {t.nom} ({t.specialite || "Enseignant"})
                           </option>
                         ))}
                     </select>
@@ -1973,7 +2834,7 @@ export default function RoleDirecteurEtablissement({
                         .filter((u) => u.role === "Enseignant" || u.role === "DirecteurDepartement")
                         .map((t) => (
                           <option key={t.id} value={t.id}>
-                            {t.prenom} {t.nom} ({t.grade || "Enseignant"} · {t.specialite || "Spécialité"})
+                            {t.prenom} {t.nom} ({t.specialite || "Enseignant"})
                           </option>
                         ))}
                     </select>
@@ -2075,14 +2936,10 @@ export default function RoleDirecteurEtablissement({
                     <X className="w-4 h-4" />
                   </button>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
                     <label className="block text-[11px] font-semibold text-secondary/70 mb-1">Nom de la classe</label>
                     <input type="text" required value={editClasseNom} onChange={(e) => setEditClasseNom(e.target.value)} className="w-full h-9 px-3 rounded-xl border border-secondary/20 bg-primary text-xs text-secondary font-medium focus:outline-hidden focus:border-indigo-500" />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-secondary/70 mb-1">Niveau</label>
-                    <input type="text" required value={editClasseNiveau} onChange={(e) => setEditClasseNiveau(e.target.value)} className="w-full h-9 px-3 rounded-xl border border-secondary/20 bg-primary text-xs text-secondary font-medium focus:outline-hidden focus:border-indigo-500" />
                   </div>
                   <div>
                     <label className="block text-[11px] font-semibold text-secondary/70 mb-1">Effectif</label>
@@ -2114,14 +2971,10 @@ export default function RoleDirecteurEtablissement({
                 <h4 className="text-xs font-bold text-accent flex items-center gap-1.5">
                   <Plus className="w-3.5 h-3.5" /> Créer une nouvelle classe
                 </h4>
-                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div>
                     <label className="block text-[11px] font-semibold text-secondary/70 mb-1">Nom de la classe</label>
                     <input type="text" required placeholder="ex: DSI3.1" value={classeNom} onChange={(e) => setClasseNom(e.target.value)} className="w-full h-9 px-3 rounded-xl border border-secondary/20 bg-primary text-xs text-secondary font-medium focus:outline-hidden focus:border-accent" />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold text-secondary/70 mb-1">Niveau</label>
-                    <input type="text" required placeholder="ex: Licence 3ème Année" value={classeNiveau} onChange={(e) => setClasseNiveau(e.target.value)} className="w-full h-9 px-3 rounded-xl border border-secondary/20 bg-primary text-xs text-secondary font-medium focus:outline-hidden focus:border-accent" />
                   </div>
                   <div>
                     <label className="block text-[11px] font-semibold text-secondary/70 mb-1">Effectif</label>
@@ -2148,7 +3001,7 @@ export default function RoleDirecteurEtablissement({
             )}
 
             {loadingData ? (
-              <TableLoadingSkeleton rows={4} cols={6} />
+              <TableLoadingSkeleton rows={4} cols={5} />
             ) : classesList.length === 0 ? (
               <div className="py-8 text-center text-secondary/50 text-xs">Aucune classe trouvée.</div>
             ) : (
@@ -2158,7 +3011,6 @@ export default function RoleDirecteurEtablissement({
                     <tr className="border-b border-secondary/10 text-[10px] font-extrabold text-secondary/50 uppercase tracking-wider">
                       <th className="py-3 px-3">ID</th>
                       <th className="py-3 px-3">Nom</th>
-                      <th className="py-3 px-3">Niveau</th>
                       <th className="py-3 px-3 text-center">Effectif</th>
                       <th className="py-3 px-3">Département</th>
                       <th className="py-3 px-3 text-center">Action</th>
@@ -2169,7 +3021,6 @@ export default function RoleDirecteurEtablissement({
                       <tr key={c.id} className="hover:bg-secondary/5 transition-colors">
                         <td className="py-3.5 px-3 font-semibold text-secondary/60">#{c.id}</td>
                         <td className="py-3.5 px-3 text-secondary font-medium">{c.nom}</td>
-                        <td className="py-3.5 px-3 text-secondary">{c.niveau}</td>
                         <td className="py-3.5 px-3 text-center text-secondary font-bold">{c.effectif}</td>
                         <td className="py-3.5 px-3 text-secondary">{c.departement}</td>
                         <td className="py-3.5 px-3 text-center">
@@ -2205,6 +3056,197 @@ export default function RoleDirecteurEtablissement({
 
 
 
+      {/* ================= TAB 5b: GÉRER LES MATIÈRES ================= */}
+      {activeTab === "matieres" && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="rounded-2xl border border-secondary/15 bg-primary/90 p-4 shadow-md backdrop-blur-xl">
+              <span className="text-[11px] font-bold text-secondary/50 uppercase tracking-wider block">Total Matières</span>
+              <span className="text-2xl font-extrabold text-secondary mt-1 block">{matieresList.length}</span>
+            </div>
+            <div className="rounded-2xl border border-indigo-500/20 bg-indigo-500/5 p-4 shadow-md backdrop-blur-xl">
+              <span className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 uppercase tracking-wider block">Matières Assignées</span>
+              <span className="text-2xl font-extrabold text-indigo-600 dark:text-indigo-400 mt-1 block">
+                {matieresList.filter((m) => Object.values(enseignantMatieresMap).some((ids) => ids.includes(m.id))).length}
+              </span>
+            </div>
+            <div className="rounded-2xl border border-emerald-500/20 bg-emerald-500/5 p-4 shadow-md backdrop-blur-xl">
+              <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 uppercase tracking-wider block">Enseignants avec Matières</span>
+              <span className="text-2xl font-extrabold text-emerald-600 dark:text-emerald-400 mt-1 block">
+                {Object.values(enseignantMatieresMap).filter((ids) => ids.length > 0).length}
+              </span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div className="lg:col-span-2 rounded-2xl border border-secondary/15 bg-primary/90 p-5 sm:p-7 shadow-2xl backdrop-blur-xl overflow-hidden">
+              <div className="flex items-center justify-between mb-4 pb-3 border-b border-secondary/10">
+                <h3 className="text-sm font-extrabold text-secondary">Catalogue des Matières</h3>
+              </div>
+              {loadingData ? (
+                <TableLoadingSkeleton rows={4} cols={3} />
+              ) : matieresList.length === 0 ? (
+                <div className="py-8 text-center text-secondary/50 text-xs">Aucune matière trouvée.</div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-secondary/10 text-[10px] font-extrabold text-secondary/50 uppercase tracking-wider">
+                        <th className="py-3 px-3">Intitulé</th>
+                        <th className="py-3 px-3">Type</th>
+                        <th className="py-3 px-3">Enseignants</th>
+                        <th className="py-3 px-3 text-center">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-secondary/10">
+                      {matieresList.map((m) => {
+                        const assignedCount = Object.values(enseignantMatieresMap).filter((ids) => ids.includes(m.id)).length;
+                        return (
+                          <tr key={m.id} className="hover:bg-secondary/5 transition-colors">
+                            <td className="py-3.5 px-3 text-secondary font-medium">{m.intitule}</td>
+                            <td className="py-3.5 px-3">
+                              <div className="inline-flex items-center gap-1.5">
+                                {(m.has_cours ?? true) && (
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-500/10 text-blue-600 dark:text-blue-400 border border-blue-500/20">
+                                    COURS
+                                  </span>
+                                )}
+                                {m.has_tp && (
+                                  <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-500/10 text-purple-600 dark:text-purple-400 border border-purple-500/20">
+                                    TP
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                            <td className="py-3.5 px-3">
+                              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-500/10 text-indigo-500 border border-indigo-500/20">
+                                {assignedCount} enseignant{assignedCount > 1 ? "s" : ""}
+                              </span>
+                            </td>
+                            <td className="py-3.5 px-3 text-center">
+                              <div className="flex items-center justify-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenEditMatiere(m)}
+                                  title="Modifier cette matière"
+                                  className="p-1.5 rounded-lg text-secondary/60 hover:text-indigo-500 hover:bg-indigo-500/10 transition-colors"
+                                >
+                                  <Edit className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={deletingId === m.id}
+                                  onClick={() => handleDeleteMatiere(m.id)}
+                                  className="p-1.5 rounded-lg text-secondary/60 hover:text-rose-500 hover:bg-rose-500/5 transition-colors disabled:opacity-40"
+                                >
+                                  {deletingId === m.id ? <Loader2 className="w-3.5 h-3.5 animate-spin text-rose-500" /> : <Trash2 className="w-3.5 h-3.5" />}
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-3xl border border-secondary/15 bg-primary/90 p-5 sm:p-7 shadow-2xl backdrop-blur-xl">
+              {editingMatiere ? (
+                <div>
+                  <div className="flex items-center justify-between mb-4 pb-2 border-b border-indigo-500/20">
+                    <h3 className="text-sm font-extrabold text-indigo-400 flex items-center gap-2">
+                      <Edit className="w-4 h-4 text-indigo-400" /> Modifier la matière #{editingMatiere.id}
+                    </h3>
+                    <button type="button" onClick={() => setEditingMatiere(null)} className="text-secondary/50 hover:text-secondary p-1">
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <form onSubmit={handleSaveEditMatiere} className="space-y-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-secondary/70 mb-1">Intitulé</label>
+                      <input type="text" required value={editMatiereIntitule} onChange={(e) => setEditMatiereIntitule(e.target.value)} className="w-full h-9 px-3 rounded-xl border border-secondary/20 bg-secondary/5 text-xs text-secondary font-medium focus:outline-hidden focus:border-indigo-500" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-secondary/70 mb-1.5">Type de matière</label>
+                      <div className="flex items-center gap-4">
+                        <label className="inline-flex items-center gap-2 text-xs font-semibold text-secondary cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={editMatiereHasCours}
+                            onChange={(e) => setEditMatiereHasCours(e.target.checked)}
+                            className="rounded border-secondary/30 text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                          />
+                          <span>Cours</span>
+                        </label>
+                        <label className="inline-flex items-center gap-2 text-xs font-semibold text-secondary cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={editMatiereHasTp}
+                            onChange={(e) => setEditMatiereHasTp(e.target.checked)}
+                            className="rounded border-secondary/30 text-purple-600 focus:ring-purple-500 cursor-pointer"
+                          />
+                          <span>TP</span>
+                        </label>
+                      </div>
+                    </div>
+                    <div className="pt-2 flex gap-2">
+                      <button type="button" onClick={() => setEditingMatiere(null)} className="w-1/3 h-10 rounded-xl border border-secondary/20 text-xs font-semibold text-secondary/70 hover:bg-secondary/5">Annuler</button>
+                      <button type="submit" disabled={actionLoading} className="w-2/3 h-10 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition-all flex items-center justify-center gap-2 disabled:opacity-50">
+                        {actionLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
+                        <span>{actionLoading ? "Enregistrement..." : "Enregistrer"}</span>
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              ) : (
+                <div>
+                  <h3 className="text-sm font-extrabold text-secondary flex items-center gap-2 mb-4 pb-2 border-b border-secondary/10">
+                    <Plus className="w-4 h-4 text-accent" /> Ajouter une matière
+                  </h3>
+                  <form onSubmit={handleAddMatiere} className="space-y-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-secondary/70 mb-1">Intitulé</label>
+                      <input type="text" required placeholder="ex: Algorithmique et Structures de Données" value={matiereIntitule} onChange={(e) => setMatiereIntitule(e.target.value)} className="w-full h-9 px-3 rounded-xl border border-secondary/20 bg-secondary/5 text-xs text-secondary font-medium focus:outline-hidden focus:border-accent" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-secondary/70 mb-1.5">Type de matière</label>
+                      <div className="flex items-center gap-4">
+                        <label className="inline-flex items-center gap-2 text-xs font-semibold text-secondary cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={matiereHasCours}
+                            onChange={(e) => setMatiereHasCours(e.target.checked)}
+                            className="rounded border-secondary/30 text-accent focus:ring-accent cursor-pointer"
+                          />
+                          <span>Cours</span>
+                        </label>
+                        <label className="inline-flex items-center gap-2 text-xs font-semibold text-secondary cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={matiereHasTp}
+                            onChange={(e) => setMatiereHasTp(e.target.checked)}
+                            className="rounded border-secondary/30 text-purple-600 focus:ring-purple-500 cursor-pointer"
+                          />
+                          <span>TP</span>
+                        </label>
+                      </div>
+                    </div>
+                    <div className="pt-2">
+                      <button type="submit" disabled={actionLoading} className="w-full h-10 rounded-xl bg-accent text-white text-xs font-bold hover:opacity-95 transition-all flex items-center justify-center gap-2 disabled:opacity-50">
+                        {actionLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+                        <span>{actionLoading ? "Enregistrement..." : "Enregistrer la matière"}</span>
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* ================= TAB 6: GÉRER LES SALLES ================= */}
       {activeTab === "salles" && (
         <div className="space-y-6">
@@ -2239,7 +3281,7 @@ export default function RoleDirecteurEtablissement({
                 <h3 className="text-sm font-extrabold text-secondary">Inventaire des Salles</h3>
               </div>
               {loadingData ? (
-                <TableLoadingSkeleton rows={4} cols={5} />
+                <TableLoadingSkeleton rows={4} cols={4} />
               ) : sallesList.length === 0 ? (
                 <div className="py-8 text-center text-secondary/50 text-xs">Aucune salle trouvée.</div>
               ) : (
@@ -2247,14 +3289,13 @@ export default function RoleDirecteurEtablissement({
                   <table className="w-full text-left text-xs">
                     <thead>
                       <tr className="border-b border-secondary/10 text-[10px] font-extrabold text-secondary/50 uppercase tracking-wider">
-                        <th className="py-3 px-3">Numéro</th><th className="py-3 px-3">Étage</th><th className="py-3 px-3">Capacité</th><th className="py-3 px-3 text-center">Type</th><th className="py-3 px-3 text-center">Action</th>
+                        <th className="py-3 px-3">Numéro</th><th className="py-3 px-3">Capacité</th><th className="py-3 px-3 text-center">Type</th><th className="py-3 px-3 text-center">Action</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-secondary/10">
                       {sallesList.map((s) => (
                         <tr key={s.id} className="hover:bg-secondary/5 transition-colors">
                           <td className="py-3.5 px-3 font-semibold text-secondary">{s.numero}</td>
-                          <td className="py-3.5 px-3 text-secondary/70">{s.etage}</td>
                           <td className="py-3.5 px-3 text-secondary font-medium">{s.capacite} places</td>
                           <td className="py-3.5 px-3 text-center">
                             <span className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${s.type === "COURS" ? "bg-blue-500/10 text-blue-600 border-blue-500/20" : "bg-emerald-500/10 text-emerald-600 border-emerald-500/20"}`}>{s.type}</span>
@@ -2314,10 +3355,6 @@ export default function RoleDirecteurEtablissement({
                         <option value="TP">TP (Travaux Pratiques)</option>
                       </select>
                     </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-secondary/70 mb-1">Étage</label>
-                      <input type="text" value={editSalleEtage} onChange={(e) => setEditSalleEtage(e.target.value)} className="w-full h-9 px-3 rounded-xl border border-secondary/20 bg-secondary/5 text-xs text-secondary font-medium focus:outline-hidden focus:border-indigo-500" />
-                    </div>
                     <div className="pt-2 flex gap-2">
                       <button type="button" onClick={() => setEditingSalle(null)} className="w-1/3 h-10 rounded-xl border border-secondary/20 text-xs font-semibold text-secondary/70 hover:bg-secondary/5">Annuler</button>
                       <button type="submit" disabled={actionLoading} className="w-2/3 h-10 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition-all flex items-center justify-center gap-2 disabled:opacity-50">
@@ -2348,14 +3385,247 @@ export default function RoleDirecteurEtablissement({
                         <option value="TP">TP (Travaux Pratiques)</option>
                       </select>
                     </div>
-                    <div>
-                      <label className="block text-xs font-semibold text-secondary/70 mb-1">Étage</label>
-                      <input type="text" value={salleEtage} onChange={(e) => setSalleEtage(e.target.value)} className="w-full h-9 px-3 rounded-xl border border-secondary/20 bg-secondary/5 text-xs text-secondary font-medium focus:outline-hidden focus:border-accent" />
-                    </div>
                     <div className="pt-2">
                       <button type="submit" disabled={actionLoading} className="w-full h-10 rounded-xl bg-accent text-white text-xs font-bold hover:opacity-95 transition-all flex items-center justify-center gap-2 disabled:opacity-50">
                         {actionLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
                         <span>{actionLoading ? "Enregistrement..." : "Enregistrer la salle"}</span>
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================= TAB 6b: GÉRER LES BUREAUX ================= */}
+      {activeTab === "bureaux" && (
+        <div className="space-y-6">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="rounded-2xl border border-secondary/15 bg-primary/90 p-4 shadow-md backdrop-blur-xl">
+              <span className="text-[11px] font-bold text-secondary/50 uppercase tracking-wider block">Total Bureaux</span>
+              <span className="text-2xl font-extrabold text-secondary mt-1 block">{bureauxList.length}</span>
+            </div>
+            <div className="rounded-2xl border border-indigo-500/20 bg-indigo-500/5 p-4 shadow-md backdrop-blur-xl">
+              <span className="text-[11px] font-bold text-indigo-600 dark:text-indigo-400 uppercase tracking-wider block">Capacité Totale</span>
+              <span className="text-2xl font-extrabold text-indigo-600 dark:text-indigo-400 mt-1 block">
+                {bureauxList.reduce((acc, b) => acc + (b.capacite || 1), 0)} places
+              </span>
+            </div>
+            <div className="rounded-2xl border border-emerald-500/20 bg-emerald-500/5 p-4 shadow-md backdrop-blur-xl">
+              <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 uppercase tracking-wider block">Bureaux Occupés</span>
+              <span className="text-2xl font-extrabold text-emerald-600 dark:text-emerald-400 mt-1 block">
+                {bureauxList.filter((b) => usersList.some((u) => (u.role === "Enseignant" || u.role === "DirecteurDepartement") && u.bureau === b.numero)).length}
+              </span>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div className="lg:col-span-2 rounded-2xl border border-secondary/15 bg-primary/90 p-5 sm:p-7 shadow-2xl backdrop-blur-xl overflow-hidden">
+              <div className="flex items-center justify-between mb-4 pb-3 border-b border-secondary/10">
+                <h3 className="text-sm font-extrabold text-secondary">Liste des Bureaux</h3>
+              </div>
+              {loadingData ? (
+                <TableLoadingSkeleton rows={4} cols={4} />
+              ) : bureauxList.length === 0 ? (
+                <div className="py-8 text-center text-secondary/50 text-xs">Aucun bureau trouvé.</div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-secondary/10 text-[10px] font-extrabold text-secondary/50 uppercase tracking-wider">
+                        <th className="py-3 px-3">Numéro</th>
+                        <th className="py-3 px-3">Capacité</th>
+                        <th className="py-3 px-3">Occupants</th>
+                        <th className="py-3 px-3 text-center">Action</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-secondary/10">
+                      {bureauxList.map((b) => {
+                        const occupants = usersList.filter(
+                          (u) => (u.role === "Enseignant" || u.role === "DirecteurDepartement") && u.bureau === b.numero
+                        );
+                        return (
+                          <tr key={b.id} className="hover:bg-secondary/5 transition-colors">
+                            <td className="py-3.5 px-3 font-semibold text-secondary">{b.numero}</td>
+                            <td className="py-3.5 px-3 text-secondary font-medium">{b.capacite} place{b.capacite > 1 ? "s" : ""}</td>
+                            <td className="py-3.5 px-3">
+                              {occupants.length === 0 ? (
+                                <span className="text-[11px] text-secondary/40 italic">Libre</span>
+                              ) : (
+                                <div className="flex flex-wrap gap-1.5">
+                                  {occupants.map((occ) => (
+                                    <span
+                                      key={occ.id}
+                                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-semibold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20"
+                                    >
+                                      <span>{occ.prenom} {occ.nom}</span>
+                                      <button
+                                        type="button"
+                                        disabled={actionLoading}
+                                        onClick={() => handleRemoveEnseignantFromBureau(occ.id, b.numero)}
+                                        title={`Retirer ${occ.prenom} ${occ.nom} de ce bureau`}
+                                        className="ml-0.5 rounded-full p-0.5 hover:bg-rose-500/20 hover:text-rose-500 transition-colors cursor-pointer disabled:opacity-40"
+                                      >
+                                        <X className="w-2.5 h-2.5" />
+                                      </button>
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-3.5 px-3 text-center">
+                              <div className="flex items-center justify-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => handleOpenEditBureau(b)}
+                                  title="Modifier ce bureau"
+                                  className="p-1.5 rounded-lg text-secondary/60 hover:text-indigo-500 hover:bg-indigo-500/10 transition-colors"
+                                >
+                                  <Edit className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={deletingId === b.id}
+                                  onClick={() => handleDeleteBureau(b.id)}
+                                  className="p-1.5 rounded-lg text-secondary/60 hover:text-rose-500 hover:bg-rose-500/5 transition-colors disabled:opacity-40"
+                                >
+                                  {deletingId === b.id ? <Loader2 className="w-3.5 h-3.5 animate-spin text-rose-500" /> : <Trash2 className="w-3.5 h-3.5" />}
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            <div className="rounded-3xl border border-secondary/15 bg-primary/90 p-5 sm:p-7 shadow-2xl backdrop-blur-xl">
+              {editingBureau ? (
+                <div>
+                  <div className="flex items-center justify-between mb-4 pb-2 border-b border-indigo-500/20">
+                    <h3 className="text-sm font-extrabold text-indigo-400 flex items-center gap-2">
+                      <Edit className="w-4 h-4 text-indigo-400" /> Modifier le bureau #{editingBureau.id}
+                    </h3>
+                    <button type="button" onClick={() => setEditingBureau(null)} className="text-secondary/50 hover:text-secondary p-1">
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <form onSubmit={handleSaveEditBureau} className="space-y-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-secondary/70 mb-1">Numéro Bureau</label>
+                      <input type="text" required value={editBureauNumero} onChange={(e) => setEditBureauNumero(e.target.value)} className="w-full h-9 px-3 rounded-xl border border-secondary/20 bg-secondary/5 text-xs text-secondary font-medium focus:outline-hidden focus:border-indigo-500" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-secondary/70 mb-1">Capacité (places)</label>
+                      <input
+                        type="number"
+                        min={1}
+                        step={1}
+                        required
+                        value={editBureauCapacite}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          if (v === "") {
+                            setEditBureauCapacite("");
+                          } else {
+                            const n = parseInt(v, 10);
+                            setEditBureauCapacite(isNaN(n) || n < 1 ? "1" : String(n));
+                          }
+                        }}
+                        onBlur={() => {
+                          const n = parseInt(editBureauCapacite, 10);
+                          if (isNaN(n) || n < 1) setEditBureauCapacite("1");
+                        }}
+                        className="w-full h-9 px-3 rounded-xl border border-secondary/20 bg-secondary/5 text-xs text-secondary font-medium focus:outline-hidden focus:border-indigo-500"
+                      />
+                    </div>
+                    {(() => {
+                      const currentOccupants = usersList.filter(
+                        (u) =>
+                          (u.role === "Enseignant" || u.role === "DirecteurDepartement") &&
+                          u.bureau &&
+                          u.bureau.trim().toLowerCase() === editingBureau.numero.trim().toLowerCase()
+                      );
+                      if (currentOccupants.length === 0) return null;
+                      return (
+                        <div>
+                          <label className="block text-xs font-semibold text-secondary/70 mb-1.5">
+                            Occupants actuels ({currentOccupants.length})
+                          </label>
+                          <div className="flex flex-wrap gap-1.5 p-2 rounded-xl border border-secondary/15 bg-secondary/5">
+                            {currentOccupants.map((occ) => (
+                              <span
+                                key={occ.id}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-semibold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20"
+                              >
+                                <span>{occ.prenom} {occ.nom}</span>
+                                <button
+                                  type="button"
+                                  disabled={actionLoading}
+                                  onClick={() => handleRemoveEnseignantFromBureau(occ.id, editingBureau.numero)}
+                                  title={`Retirer ${occ.prenom} ${occ.nom}`}
+                                  className="ml-0.5 rounded-full p-0.5 hover:bg-rose-500/20 hover:text-rose-500 transition-colors cursor-pointer disabled:opacity-40"
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      );
+                    })()}
+                    <div className="pt-2 flex gap-2">
+                      <button type="button" onClick={() => setEditingBureau(null)} className="w-1/3 h-10 rounded-xl border border-secondary/20 text-xs font-semibold text-secondary/70 hover:bg-secondary/5">Annuler</button>
+                      <button type="submit" disabled={actionLoading} className="w-2/3 h-10 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold transition-all flex items-center justify-center gap-2 disabled:opacity-50">
+                        {actionLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle2 className="w-4 h-4" />}
+                        <span>{actionLoading ? "Enregistrement..." : "Enregistrer"}</span>
+                      </button>
+                    </div>
+                  </form>
+                </div>
+              ) : (
+                <div>
+                  <h3 className="text-sm font-extrabold text-secondary flex items-center gap-2 mb-4 pb-2 border-b border-secondary/10">
+                    <Plus className="w-4 h-4 text-accent" /> Ajouter un bureau
+                  </h3>
+                  <form onSubmit={handleAddBureau} className="space-y-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-secondary/70 mb-1">Numéro Bureau</label>
+                      <input type="text" required placeholder="ex: Bureau 102" value={bureauNumero} onChange={(e) => setBureauNumero(e.target.value)} className="w-full h-9 px-3 rounded-xl border border-secondary/20 bg-secondary/5 text-xs text-secondary font-medium focus:outline-hidden focus:border-accent" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-secondary/70 mb-1">Capacité (places)</label>
+                      <input
+                        type="number"
+                        min={1}
+                        step={1}
+                        required
+                        value={bureauCapacite}
+                        onChange={(e) => {
+                          const v = e.target.value;
+                          if (v === "") {
+                            setBureauCapacite("");
+                          } else {
+                            const n = parseInt(v, 10);
+                            setBureauCapacite(isNaN(n) || n < 1 ? "1" : String(n));
+                          }
+                        }}
+                        onBlur={() => {
+                          const n = parseInt(bureauCapacite, 10);
+                          if (isNaN(n) || n < 1) setBureauCapacite("1");
+                        }}
+                        className="w-full h-9 px-3 rounded-xl border border-secondary/20 bg-secondary/5 text-xs text-secondary font-medium focus:outline-hidden focus:border-accent"
+                      />
+                    </div>
+                    <div className="pt-2">
+                      <button type="submit" disabled={actionLoading} className="w-full h-10 rounded-xl bg-accent text-white text-xs font-bold hover:opacity-95 transition-all flex items-center justify-center gap-2 disabled:opacity-50">
+                        {actionLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Plus className="w-4 h-4" />}
+                        <span>{actionLoading ? "Enregistrement..." : "Enregistrer le bureau"}</span>
                       </button>
                     </div>
                   </form>
@@ -2450,7 +3720,7 @@ export default function RoleDirecteurEtablissement({
                       >
                         {classesList.map((c) => (
                           <option key={c.id} value={c.nom}>
-                            {c.nom} ({c.niveau} · {c.effectif} étudiants)
+                            {c.nom} ({c.effectif} étudiants)
                           </option>
                         ))}
                       </select>
@@ -2518,7 +3788,7 @@ export default function RoleDirecteurEtablissement({
                         })()}
                       </div>
                       <select value={classesList.some((c) => c.nom === groupeClasse) ? groupeClasse : classesList[0]?.nom || ""} onChange={(e) => setGroupeClasse(e.target.value)} className="w-full h-9 px-3 rounded-xl border border-secondary/20 bg-secondary/5 text-xs text-secondary font-medium focus:outline-hidden focus:border-accent">
-                        {classesList.map(c => <option key={c.id} value={c.nom}>{c.nom} ({c.niveau} · {c.effectif} étudiants)</option>)}
+                        {classesList.map(c => <option key={c.id} value={c.nom}>{c.nom} ({c.effectif} étudiants)</option>)}
                       </select>
                     </div>
                     <div>

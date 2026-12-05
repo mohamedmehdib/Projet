@@ -184,15 +184,15 @@ export function validateSeanceConflicts(
     }
   }
 
-  // 4. Check Room Capacity vs Class Effectif (Warning)
+  // 4. Check Room Capacity vs Class Effectif (Strict Conflict / Interdit)
   if (candidate.salleId && candidate.classeId) {
     const room = context.salles.find((r) => r.id === candidate.salleId);
     const classe = context.classes.find((c) => c.id === candidate.classeId);
 
     if (room && classe && (classe.effectif ?? 0) > room.capacite) {
       details.capacityExceeded = true;
-      warnings.push(
-        `Capacité insuffisante : la salle ${room.numero} compte ${room.capacite} places alors que la classe compte ${classe.effectif} étudiants.`
+      errors.push(
+        `Interdit : la salle ${room.numero} compte ${room.capacite} places alors que la classe compte ${classe.effectif} étudiants.`
       );
     }
   }
@@ -457,6 +457,9 @@ export function autoGenerateTimetable(
         // Filter rooms matching session type and capacity
         const candidateRooms = context.salles
           .filter((salle) => {
+            if ((classe.effectif ?? 0) > salle.capacite) {
+              return false;
+            }
             if (item.type === "TP") {
               return salle.type === "TP";
             }
