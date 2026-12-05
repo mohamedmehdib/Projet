@@ -302,7 +302,7 @@ export default function RoleEnseignant({
 
   // Only classes actually taught & accepted by this enseignant in their timetable
   const taughtClasses = useMemo(() => {
-    const map = new Map<string, { id: number | string; nom: string; effectif: number }>();
+    const map = new Map<string, { id: number | string; nom: string; effectif: number; enrolledCount: number }>();
     for (const s of acceptedTimetableData) {
       const matched = classesList.find(
         (c) =>
@@ -312,15 +312,19 @@ export default function RoleEnseignant({
       const nom = matched?.nom || cleanEtablissementTag(s.raw?.classes?.nom || "");
       if (!nom) continue;
       if (!map.has(nom)) {
+        const enrolledCount = studentsList.filter(
+          (st) => (st.specialite || st.classe_nom || st.classe || "").trim().toLowerCase() === nom.trim().toLowerCase()
+        ).length;
         map.set(nom, {
           id: matched?.id ?? s.classeId ?? nom,
           nom,
           effectif: matched?.effectif ?? s.raw?.classes?.effectif ?? 0,
+          enrolledCount,
         });
       }
     }
     return Array.from(map.values()).sort((a, b) => a.nom.localeCompare(b.nom));
-  }, [acceptedTimetableData, classesList]);
+  }, [acceptedTimetableData, classesList, studentsList]);
 
   // Seances in teacher's accepted timetable belonging to the selected class
   const seancesForSelectedClasse = useMemo(() => {
@@ -1344,7 +1348,7 @@ export default function RoleEnseignant({
                       ) : (
                         taughtClasses.map((c) => (
                           <option key={c.id} value={c.nom}>
-                            {c.nom} ({c.effectif || 0} étudiants)
+                            {c.nom} ({c.enrolledCount}/{c.effectif || 0} inscrits)
                           </option>
                         ))
                       )}
@@ -1840,7 +1844,7 @@ export default function RoleEnseignant({
                     ) : (
                       taughtClasses.map((c) => (
                         <option key={c.id} value={c.nom}>
-                          {c.nom} ({c.effectif} étudiants)
+                          {c.nom} ({c.enrolledCount}/{c.effectif} inscrits)
                         </option>
                       ))
                     )}

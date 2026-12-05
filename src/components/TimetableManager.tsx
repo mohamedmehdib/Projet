@@ -24,7 +24,7 @@ import {
   AlertCircle,
   Wand2,
 } from "lucide-react";
-import { SupabaseService } from "@/lib/supabaseDb";
+import { SupabaseService, cleanEtablissementTag } from "@/lib/supabaseDb";
 import {
   fetchLiveTimetable,
   TIME_SLOTS,
@@ -124,12 +124,22 @@ export default function TimetableManager({
         SupabaseService.getSeances().catch(() => []),
       ]);
 
-      const formattedClasses = (classes || []).map((c: any) => ({
-        id: c.id,
-        nom: c.nom,
-        niveau: c.niveau,
-        effectif: c.effectif || 30,
-      }));
+      const formattedClasses = (classes || []).map((c: any) => {
+        const cleanNom = String(c.nom || "").trim().toLowerCase();
+        const enrolledCount = (profiles || []).filter(
+          (p: any) =>
+            p.role === "Etudiant" &&
+            (!etablissementId || p.etablissement_id === etablissementId || p.etablissement_id === undefined) &&
+            cleanEtablissementTag(p.specialite).trim().toLowerCase() === cleanNom
+        ).length;
+        return {
+          id: c.id,
+          nom: c.nom,
+          niveau: c.niveau,
+          effectif: c.effectif || 30,
+          enrolledCount,
+        };
+      });
 
       const formattedSalles = (salles || []).map((s: any) => ({
         id: s.id,
@@ -659,7 +669,7 @@ export default function TimetableManager({
               >
                 {classesList.map((c) => (
                   <option key={c.id} value={c.id}>
-                    {c.nom} ({c.niveau}) · Effectif: {c.effectif}
+                    {c.nom} ({c.niveau}) · {c.enrolledCount ?? 0}/{c.effectif} inscrits
                   </option>
                 ))}
               </select>
@@ -706,7 +716,9 @@ export default function TimetableManager({
             {viewMode === "classe" && currentClasse && (
               <div className="flex items-center gap-1.5">
                 <Users className="w-3.5 h-3.5 text-blue-500" />
-                <span>Effectif : {currentClasse.effectif} étudiants</span>
+                <span>
+                  Inscrits : {currentClasse.enrolledCount ?? 0}/{currentClasse.effectif} (Cap. max: {currentClasse.effectif})
+                </span>
               </div>
             )}
           </div>
@@ -954,7 +966,7 @@ export default function TimetableManager({
                 >
                   {classesList.map((c) => (
                     <option key={c.id} value={c.id}>
-                      {c.nom} ({c.niveau}) · Effectif: {c.effectif}
+                      {c.nom} ({c.niveau}) · {c.enrolledCount ?? 0}/{c.effectif} inscrits
                     </option>
                   ))}
                 </select>
@@ -1180,7 +1192,7 @@ export default function TimetableManager({
                   </h3>
                   <span className="text-[11px] text-secondary/60">
                     Classe : <strong>{currentClasse.nom}</strong> ({currentClasse.niveau}) ·{" "}
-                    Effectif : {currentClasse.effectif}
+                    {currentClasse.enrolledCount ?? 0}/{currentClasse.effectif} inscrits
                   </span>
                 </div>
               </div>

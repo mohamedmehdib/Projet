@@ -3011,17 +3011,21 @@ export default function RoleDirecteurEtablissement({
                     <tr className="border-b border-secondary/10 text-[10px] font-extrabold text-secondary/50 uppercase tracking-wider">
                       <th className="py-3 px-3">ID</th>
                       <th className="py-3 px-3">Nom</th>
-                      <th className="py-3 px-3 text-center">Effectif</th>
+                      <th className="py-3 px-3 text-center">Inscrits / Capacité</th>
                       <th className="py-3 px-3">Département</th>
                       <th className="py-3 px-3 text-center">Action</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-secondary/10">
-                    {classesList.map((c) => (
+                    {classesList.map((c) => {
+                      const occ = getClasseOccupancy(c.nom);
+                      return (
                       <tr key={c.id} className="hover:bg-secondary/5 transition-colors">
                         <td className="py-3.5 px-3 font-semibold text-secondary/60">#{c.id}</td>
                         <td className="py-3.5 px-3 text-secondary font-medium">{c.nom}</td>
-                        <td className="py-3.5 px-3 text-center text-secondary font-bold">{c.effectif}</td>
+                        <td className="py-3.5 px-3 text-center text-secondary font-bold">
+                          {occ} / {c.effectif}
+                        </td>
                         <td className="py-3.5 px-3 text-secondary">{c.departement}</td>
                         <td className="py-3.5 px-3 text-center">
                           <div className="flex items-center justify-center gap-1.5">
@@ -3045,7 +3049,8 @@ export default function RoleDirecteurEtablissement({
                           </div>
                         </td>
                       </tr>
-                    ))}
+                    );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -3720,7 +3725,7 @@ export default function RoleDirecteurEtablissement({
                       >
                         {classesList.map((c) => (
                           <option key={c.id} value={c.nom}>
-                            {c.nom} ({c.effectif} étudiants)
+                            {c.nom} ({getClasseOccupancy(c.nom)}/{c.effectif} inscrits)
                           </option>
                         ))}
                       </select>
@@ -3782,13 +3787,17 @@ export default function RoleDirecteurEtablissement({
                           const remaining = Math.max(0, totalEff - usedEff);
                           return (
                             <span className="text-[10px] font-bold text-accent">
-                              Effectif : {usedEff}/{totalEff} ({remaining} place(s) restante(s))
+                              Capacité TP : {usedEff}/{totalEff} ({remaining} place(s) restante(s))
                             </span>
                           );
                         })()}
                       </div>
                       <select value={classesList.some((c) => c.nom === groupeClasse) ? groupeClasse : classesList[0]?.nom || ""} onChange={(e) => setGroupeClasse(e.target.value)} className="w-full h-9 px-3 rounded-xl border border-secondary/20 bg-secondary/5 text-xs text-secondary font-medium focus:outline-hidden focus:border-accent">
-                        {classesList.map(c => <option key={c.id} value={c.nom}>{c.nom} ({c.effectif} étudiants)</option>)}
+                        {classesList.map((c) => (
+                          <option key={c.id} value={c.nom}>
+                            {c.nom} ({getClasseOccupancy(c.nom)}/{c.effectif} inscrits)
+                          </option>
+                        ))}
                       </select>
                     </div>
                     <div>
