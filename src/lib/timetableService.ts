@@ -11,6 +11,7 @@ export interface SeanceView {
   groupe: string;
   type?: string;
   classeId?: number;
+  groupeTpId?: number | null;
   enseignantId?: string | null;
   salleId?: number | null;
   matiereId?: number;
@@ -73,10 +74,12 @@ export async function fetchLiveTimetable(filter?: number | TimetableFilter): Pro
       matiere_id,
       salle_id,
       classe_id,
+      groupe_tp_id,
       enseignant_id,
       matieres (id, intitule, code),
       salles (id, numero, capacite, type),
       classes (id, nom, niveau, effectif),
+      groupes_tp (id, nom, capacite),
       profiles (id, nom, prenom, email)
     `
     );
@@ -102,6 +105,7 @@ export async function fetchLiveTimetable(filter?: number | TimetableFilter): Pro
 
     const cleanSalle = cleanEtablissementTag(item.salles?.numero) || "Salle";
     const cleanClasse = cleanEtablissementTag(item.classes?.nom);
+    const cleanGroupeTp = cleanEtablissementTag(item.groupes_tp?.nom);
 
     return {
       id: item.id,
@@ -110,9 +114,14 @@ export async function fetchLiveTimetable(filter?: number | TimetableFilter): Pro
       matiere: item.matieres?.intitule || "Matière",
       enseignant: enseignantNom,
       salle: cleanSalle,
-      groupe: cleanClasse ? `${cleanClasse} ( T )` : "Groupe",
+      groupe: cleanGroupeTp
+        ? `${cleanClasse || "Classe"} · ${cleanGroupeTp}`
+        : cleanClasse
+        ? `${cleanClasse} ( T )`
+        : "Groupe",
       type: item.type,
       classeId: item.classe_id,
+      groupeTpId: item.groupe_tp_id || null,
       enseignantId: item.enseignant_id,
       salleId: item.salle_id,
       matiereId: item.matiere_id,

@@ -13,10 +13,12 @@ export interface FullSeanceRecord {
   matiere_id: number;
   salle_id?: number | null;
   classe_id?: number | null;
+  groupe_tp_id?: number | null;
   enseignant_id?: string | null;
   matieres?: { id: number; code?: string; intitule: string } | null;
   salles?: { id: number; numero: string; capacite: number; type: string } | null;
   classes?: { id: number; nom: string; niveau?: string; effectif?: number } | null;
+  groupes_tp?: { id: number; nom: string; capacite: number } | null;
   profiles?: { id: string; nom: string; prenom: string; email?: string } | null;
 }
 
@@ -29,6 +31,7 @@ export interface CandidateSeance {
   matiereId: number;
   type: SeanceType;
   classeId: number;
+  groupeTpId?: number | null;
   enseignantId?: string | null;
   salleId?: number | null;
 }
@@ -112,6 +115,7 @@ export function validateSeanceConflicts(
     salles: Array<{ id: number; numero: string; capacite: number; type: string }>;
     classes: Array<{ id: number; nom: string; effectif?: number }>;
     teachers: Array<{ id: string; nom: string; prenom: string }>;
+    groupesTP?: Array<{ id: number; nom: string; capacite: number; classe_id?: number | null }>;
   }
 ): ConflictReport {
   const errors: string[] = [];
@@ -126,21 +130,40 @@ export function validateSeanceConflicts(
   // Filter out the session itself if we are editing an existing session
   const otherSeances = allExistingSeances.filter((s) => !candidate.id || s.id !== candidate.id);
 
-  // 1. Check Class Double-Booking (a class cannot have two sessions at the same time)
+  // 1. Check Class / TP Group Double-Booking
   if (candidate.classeId) {
-    const classConflict = otherSeances.find(
-      (s) =>
-        s.classe_id === candidate.classeId &&
-        normalizeJourToDb(s.jour) === candidateJour &&
-        isTimeOverlapping(times.heure_debut, times.heure_fin, s.heure_debut, s.heure_fin)
-    );
+    const classConflict = otherSeances.find((s) => {
+      if (
+        s.classe_id !== candidate.classeId ||
+        normalizeJourToDb(s.jour) !== candidateJour ||
+        !isTimeOverlapping(times.heure_debut, times.heure_fin, s.heure_debut, s.heure_fin)
+      ) {
+        return false;
+      }
+      // If both sessions are TP with distinct TP groups, they can run in parallel
+      if (
+        candidate.type === "TP" &&
+        candidate.groupeTpId &&
+        s.type === "TP" &&
+        s.groupe_tp_id &&
+        s.groupe_tp_id !== candidate.groupeTpId
+      ) {
+        return false;
+      }
+      return true;
+    });
 
     if (classConflict) {
       details.classBusy = true;
       const mat = classConflict.matieres?.intitule || "un autre cours";
-      errors.push(
-        `La classe a déjà le cours "${mat}" prévu sur ce même créneau.`
-      );
+      const msg =
+        candidate.type === "TP" &&
+        candidate.groupeTpId &&
+        classConflict.type === "TP" &&
+        classConflict.groupe_tp_id === candidate.groupeTpId
+          ? `Ce groupe TP a déjà la séance "${mat}" prévue sur ce même créneau.`
+          : `La classe a déjà le cours "${mat}" prévu sur ce même créneau.`;
+      errors.push(msg);
     }
   }
 
@@ -184,12 +207,23 @@ export function validateSeanceConflicts(
     }
   }
 
-  // 4. Check Room Capacity vs Class Effectif (Strict Conflict / Interdit)
+  // 4. Check Room Capacity vs Class/TP Group Effectif (Strict Conflict / Interdit)
   if (candidate.salleId && candidate.classeId) {
     const room = context.salles.find((r) => r.id === candidate.salleId);
     const classe = context.classes.find((c) => c.id === candidate.classeId);
+    const groupe =
+      candidate.type === "TP" && candidate.groupeTpId
+        ? context.groupesTP?.find((g) => g.id === candidate.groupeTpId)
+        : null;
 
-    if (room && classe && (classe.effectif ?? 0) > room.capacite) {
+    if (room && groupe) {
+      if (groupe.capacite > room.capacite) {
+        details.capacityExceeded = true;
+        errors.push(
+          `Interdit : la salle ${room.numero} compte ${room.capacite} places alors que le groupe TP "${groupe.nom}" compte ${groupe.capacite} étudiants.`
+        );
+      }
+    } else if (room && classe && (classe.effectif ?? 0) > room.capacite) {
       details.capacityExceeded = true;
       errors.push(
         `Interdit : la salle ${room.numero} compte ${room.capacite} places alors que la classe compte ${classe.effectif} étudiants.`

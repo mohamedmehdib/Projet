@@ -73,6 +73,7 @@ export default function TimetableManager({
   const [matieresList, setMatieresList] = useState<any[]>([]);
   const [enseignantMatieresMap, setEnseignantMatieresMap] = useState<Record<string, number[]>>({});
   const [teachersList, setTeachersList] = useState<any[]>([]);
+  const [groupesTPList, setGroupesTPList] = useState<any[]>([]);
   const [allSeances, setAllSeances] = useState<FullSeanceRecord[]>([]);
 
   // State
@@ -88,6 +89,7 @@ export default function TimetableManager({
     classeId: number;
     matiereId: number;
     type: SeanceType;
+    groupeTpId: number | null;
     enseignantId: string;
     salleId: number;
   }>({
@@ -96,6 +98,7 @@ export default function TimetableManager({
     classeId: 0,
     matiereId: 0,
     type: "COURS",
+    groupeTpId: null,
     enseignantId: "",
     salleId: 0,
   });
@@ -115,13 +118,14 @@ export default function TimetableManager({
   const loadAllData = async () => {
     try {
       setLoading(true);
-      const [classes, salles, matieres, ensMatieres, profiles, seances] = await Promise.all([
+      const [classes, salles, matieres, ensMatieres, profiles, seances, groupesTP] = await Promise.all([
         SupabaseService.getClasses(etablissementId).catch(() => []),
         SupabaseService.getSalles(etablissementId).catch(() => []),
         SupabaseService.getMatieres(etablissementId).catch(() => []),
         SupabaseService.getEnseignantMatieres().catch(() => []),
         SupabaseService.getProfiles().catch(() => []),
         SupabaseService.getSeances().catch(() => []),
+        SupabaseService.getGroupesTP(etablissementId).catch(() => []),
       ]);
 
       const formattedClasses = (classes || []).map((c: any) => {
@@ -172,6 +176,7 @@ export default function TimetableManager({
       }
       setEnseignantMatieresMap(emMap);
       setTeachersList(teachers);
+      setGroupesTPList(groupesTP || []);
       setAllSeances(seances || []);
 
       // Default selections if not set
@@ -243,7 +248,9 @@ export default function TimetableManager({
           matiere: item.matieres?.intitule || "Matière",
           enseignant: enseignantNom,
           salle: item.salles?.numero || "Salle",
-          groupe: item.classes?.nom || "Groupe",
+          groupe: item.groupes_tp?.nom
+            ? `${item.classes?.nom || "Classe"} · ${item.groupes_tp.nom}`
+            : item.classes?.nom || "Groupe",
           type: item.type,
           colorVariant: item.color_variant,
           statut: ((item as any).statut || "en_attente") as "en_attente" | "acceptee" | "refusee",
@@ -266,6 +273,7 @@ export default function TimetableManager({
       matiereId: modalForm.matiereId,
       type: modalForm.type,
       classeId: modalForm.classeId,
+      groupeTpId: modalForm.type === "TP" ? modalForm.groupeTpId : null,
       enseignantId: modalForm.enseignantId || null,
       salleId: modalForm.salleId || null,
     };
@@ -274,8 +282,19 @@ export default function TimetableManager({
       salles: sallesList,
       classes: classesList,
       teachers: teachersList,
+      groupesTP: groupesTPList,
     });
-  }, [isModalOpen, modalForm, editingSeanceId, allSeances, sallesList, classesList, teachersList]);
+  }, [isModalOpen, modalForm, editingSeanceId, allSeances, sallesList, classesList, teachersList, groupesTPList]);
+
+  const getGroupesForClasse = (classeId: number) => {
+    const cl = classesList.find((c) => c.id === classeId);
+    const clNom = cl ? String(cl.nom || "").trim().toLowerCase() : "";
+    return groupesTPList.filter(
+      (g) =>
+        (g.classe_id && Number(g.classe_id) === Number(classeId)) ||
+        (clNom && g.classe_nom && String(g.classe_nom).trim().toLowerCase() === clNom)
+    );
+  };
 
   const getFilteredMatieresForTeacher = (enseignantId: string) => {
     if (!enseignantId) return matieresList;
@@ -323,12 +342,16 @@ export default function TimetableManager({
         allowedTypes = getAllowedTypes(defaultSalleId, defaultMatId);
       }
     }
+    const defaultClasseId = selectedClasseId || (classesList[0]?.id ?? 0);
+    const defaultType = allowedTypes[0] || getAllowedTypesForMatiere(defaultMatId)[0] || "COURS";
+    const defaultGroupes = getGroupesForClasse(defaultClasseId);
     setModalForm({
       jour: defaultJour || "Lundi",
       timeSlot: defaultSlot || TIME_SLOTS[0].timeLabel,
-      classeId: selectedClasseId || (classesList[0]?.id ?? 0),
+      classeId: defaultClasseId,
       matiereId: defaultMatId,
-      type: allowedTypes[0] || getAllowedTypesForMatiere(defaultMatId)[0] || "COURS",
+      type: defaultType,
+      groupeTpId: defaultType === "TP" ? (defaultGroupes[0]?.id ?? null) : null,
       enseignantId: defaultTeacherId,
       salleId: defaultSalleId,
     });
@@ -339,12 +362,15 @@ export default function TimetableManager({
   const handleOpenEditModal = (seanceView: SeanceView) => {
     const raw = seanceView.raw as FullSeanceRecord;
     setEditingSeanceId(raw.id || null);
+    const clId = raw.classe_id || 0;
+    const grps = getGroupesForClasse(clId);
     setModalForm({
       jour: normalizeJourToDisplay(raw.jour),
       timeSlot: matchTimeSlot(raw.heure_debut, raw.heure_fin),
-      classeId: raw.classe_id || 0,
+      classeId: clId,
       matiereId: raw.matiere_id || 0,
       type: raw.type || "COURS",
+      groupeTpId: raw.groupe_tp_id ?? (raw.type === "TP" ? (grps[0]?.id ?? null) : null),
       enseignantId: raw.enseignant_id || "",
       salleId: raw.salle_id || 0,
     });
@@ -376,6 +402,11 @@ export default function TimetableManager({
       return;
     }
 
+    if (modalForm.type === "TP" && !modalForm.groupeTpId) {
+      alert("Veuillez sélectionner un groupe TP pour une séance de type TP.");
+      return;
+    }
+
     if (modalConflictReport.hasConflict) {
       alert("Veuillez résoudre les conflits avant d'enregistrer.");
       return;
@@ -394,6 +425,7 @@ export default function TimetableManager({
         color_variant: modalForm.type === "COURS" ? "blue" : modalForm.type === "TP" ? "purple" : "emerald",
         matiere_id: Number(modalForm.matiereId),
         classe_id: Number(modalForm.classeId),
+        groupe_tp_id: modalForm.type === "TP" ? modalForm.groupeTpId : null,
         salle_id: modalForm.salleId ? Number(modalForm.salleId) : null,
         enseignant_id: modalForm.enseignantId || null,
         statut: "en_attente" as const,
@@ -959,9 +991,15 @@ export default function TimetableManager({
                 <label className="text-xs font-bold text-secondary/80 block mb-1">Classe</label>
                 <select
                   value={modalForm.classeId}
-                  onChange={(e) =>
-                    setModalForm({ ...modalForm, classeId: Number(e.target.value) })
-                  }
+                  onChange={(e) => {
+                    const nextClasseId = Number(e.target.value);
+                    const nextGroupes = getGroupesForClasse(nextClasseId);
+                    setModalForm({
+                      ...modalForm,
+                      classeId: nextClasseId,
+                      groupeTpId: modalForm.type === "TP" ? (nextGroupes[0]?.id ?? null) : null,
+                    });
+                  }}
                   className="w-full px-3 py-2 rounded-xl border border-secondary/20 bg-primary text-secondary text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-accent"
                 >
                   {classesList.map((c) => (
@@ -996,11 +1034,16 @@ export default function TimetableManager({
                         const nextType = allowed.includes(modalForm.type)
                           ? modalForm.type
                           : allowed[0] || modalForm.type;
+                        const nextGroupes = getGroupesForClasse(modalForm.classeId);
                         setModalForm({
                           ...modalForm,
                           matiereId: nextMatId,
                           salleId: nextSalleId,
                           type: nextType,
+                          groupeTpId:
+                            nextType === "TP"
+                              ? modalForm.groupeTpId || (nextGroupes[0]?.id ?? null)
+                              : null,
                         });
                       }}
                       className="w-full px-3 py-2 rounded-xl border border-secondary/20 bg-primary text-secondary text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-accent"
@@ -1032,7 +1075,16 @@ export default function TimetableManager({
                         key={t}
                         type="button"
                         disabled={!allowed}
-                        onClick={() => allowed && setModalForm({ ...modalForm, type: t })}
+                        onClick={() => {
+                          if (!allowed) return;
+                          const grps = getGroupesForClasse(modalForm.classeId);
+                          setModalForm({
+                            ...modalForm,
+                            type: t,
+                            groupeTpId:
+                              t === "TP" ? modalForm.groupeTpId || (grps[0]?.id ?? null) : null,
+                          });
+                        }}
                         className={`py-2 rounded-xl text-xs font-bold border transition-all ${
                           !allowed
                             ? "opacity-40 cursor-not-allowed bg-secondary/5 text-secondary/40 border-secondary/10"
@@ -1051,6 +1103,42 @@ export default function TimetableManager({
                   })}
                 </div>
               </div>
+
+              {/* Groupe TP (affiché uniquement si Type === TP) */}
+              {modalForm.type === "TP" && (() => {
+                const classGroupes = getGroupesForClasse(modalForm.classeId);
+                return (
+                  <div>
+                    <label className="text-xs font-bold text-secondary/80 block mb-1">
+                      Groupe TP <span className="text-rose-500 font-extrabold">*</span>
+                    </label>
+                    {classGroupes.length === 0 ? (
+                      <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/25 text-amber-700 dark:text-amber-400 text-xs font-semibold">
+                        Aucun groupe TP créé pour cette classe. Veuillez d&apos;abord créer un groupe TP.
+                      </div>
+                    ) : (
+                      <select
+                        required
+                        value={modalForm.groupeTpId ?? ""}
+                        onChange={(e) =>
+                          setModalForm({
+                            ...modalForm,
+                            groupeTpId: e.target.value ? Number(e.target.value) : null,
+                          })
+                        }
+                        className="w-full px-3 py-2 rounded-xl border border-secondary/20 bg-primary text-secondary text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-accent"
+                      >
+                        <option value="">-- Choisir un groupe TP --</option>
+                        {classGroupes.map((g) => (
+                          <option key={g.id} value={g.id}>
+                            {g.nom} (Capacité : {g.capacite} places)
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* Enseignant & Salle */}
               <div className="grid grid-cols-2 gap-3">
@@ -1155,7 +1243,8 @@ export default function TimetableManager({
                   disabled={
                     savingSeance ||
                     modalConflictReport.hasConflict ||
-                    !getAllowedTypes(modalForm.salleId, modalForm.matiereId).includes(modalForm.type)
+                    !getAllowedTypes(modalForm.salleId, modalForm.matiereId).includes(modalForm.type) ||
+                    (modalForm.type === "TP" && !modalForm.groupeTpId)
                   }
                   className="px-5 py-2 rounded-xl bg-accent text-primary text-xs font-bold hover:brightness-110 active:scale-95 transition-all shadow-md disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5"
                 >

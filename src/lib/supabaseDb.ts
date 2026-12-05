@@ -662,7 +662,7 @@ export const SupabaseService = {
     const supabase = createClient();
     const { data, error } = await supabase
       .from("seances")
-      .select("*, matieres(id, code, intitule), salles(id, numero, capacite, type), classes(id, nom, niveau, effectif), profiles(id, nom, prenom, email)")
+      .select("*, matieres(id, code, intitule), salles(id, numero, capacite, type), classes(id, nom, niveau, effectif), groupes_tp(id, nom, capacite), profiles(id, nom, prenom, email)")
       .order("heure_debut");
     if (error) throw error;
     return (data || []).map((s: any) => ({
@@ -676,6 +676,9 @@ export const SupabaseService = {
       classes: s.classes
         ? { ...s.classes, nom: cleanEtablissementTag(s.classes.nom) }
         : null,
+      groupes_tp: s.groupes_tp
+        ? { ...s.groupes_tp, nom: cleanEtablissementTag(s.groupes_tp.nom) }
+        : null,
     }));
   },
 
@@ -688,6 +691,7 @@ export const SupabaseService = {
     matiere_id: number;
     salle_id?: number | null;
     classe_id?: number | null;
+    groupe_tp_id?: number | null;
     enseignant_id?: string | null;
     statut?: "en_attente" | "acceptee" | "refusee";
   }) {
@@ -709,6 +713,7 @@ export const SupabaseService = {
       matiere_id?: number;
       salle_id?: number | null;
       classe_id?: number | null;
+      groupe_tp_id?: number | null;
       enseignant_id?: string | null;
       statut?: "en_attente" | "acceptee" | "refusee";
       motif_refus?: string | null;
@@ -745,6 +750,7 @@ export const SupabaseService = {
     matiere_id: number;
     salle_id?: number | null;
     classe_id?: number | null;
+    groupe_tp_id?: number | null;
     enseignant_id?: string | null;
     statut?: "en_attente" | "acceptee" | "refusee";
   }>) {

@@ -1051,6 +1051,16 @@ export default function RoleDirecteurEtablissement({
         setTimeout(() => setFormError(null), 6000);
         return;
       }
+      const classGroupesTotal = groupesList
+        .filter((g) => g.classe?.trim().toLowerCase() === editingClasse.nom.trim().toLowerCase())
+        .reduce((sum, g) => sum + (g.capacite || 0), 0);
+      if (eff < classGroupesTotal) {
+        setFormError(
+          `Impossible de réduire l'effectif à ${eff} : les groupes TP rattachés à la classe "${editingClasse.nom}" totalisent déjà ${classGroupesTotal} places.`
+        );
+        setTimeout(() => setFormError(null), 6000);
+        return;
+      }
       const deptIdNum = editClasseDeptId ? parseInt(editClasseDeptId, 10) : undefined;
       const matchedDept = departementsList.find((d) => d.id === deptIdNum);
       const userEtabId = currentUser.etablissementId || 1;
@@ -1338,12 +1348,36 @@ export default function RoleDirecteurEtablissement({
   const handleDeleteSalle = async (id: number) => {
     try {
       setDeletingId(id);
-      await SupabaseService.deleteSalle(id).catch(() => {});
+      setFormError(null);
+      const latestSeances = await SupabaseService.getSeances();
+      const matchingSeances = (latestSeances || []).filter((s: any) => s.salle_id === id);
+      if (matchingSeances.length > 0) {
+        const classNames = Array.from(
+          new Set(
+            matchingSeances
+              .map((s: any) => s.classes?.nom)
+              .filter(Boolean)
+          )
+        );
+        const details =
+          classNames.length > 0
+            ? `par ${classNames.join(", ")}`
+            : `dans ${matchingSeances.length} séance(s)`;
+        setFormError(
+          `Impossible de supprimer cette salle : elle est déjà utilisée dans l'emploi du temps (${details}).`
+        );
+        setTimeout(() => setFormError(null), 7000);
+        return;
+      }
+
+      await SupabaseService.deleteSalle(id);
       setSallesList((prev) => prev.filter((x) => x.id !== id));
       setFormSuccess("Salle supprimée.");
       setTimeout(() => setFormSuccess(null), 3000);
     } catch (err: any) {
       console.error("Error deleting room:", err);
+      setFormError(err?.message || "Impossible de supprimer cette salle.");
+      setTimeout(() => setFormError(null), 6000);
     } finally {
       setDeletingId(null);
     }
